@@ -37,11 +37,14 @@ type, not the service's.
 
 ### Decryption
 
-- **Order.** The service tries RSA-OAEP with SHA-256 (hash and MGF1, no label) first, then PKCS#1 v1.5. An optional
-  `context.padding` (`oaep-sha256` | `pkcs1v15`) restricts it to one. mssql does not send it: it cannot tell the
+- **Order.** The service tries RSA-OAEP with SHA-256 (hash and MGF1, no label) first, then PKCS#1 v1.5. A service
+  that fails OAEP always runs the v1.5 step too, so the time of a failure does not tell at which step it failed. An
+  optional `context.padding` (`oaep-sha256` | `pkcs1v15`) MAY restrict it to one step. A hint that does not match
+  the input is the same `422`. mssql does not send it: it cannot tell the
   padding before the unwrap, because the header that carries the version is itself encrypted.
 - **v1.5 only with implicit rejection.** A v1.5 padding failure MUST NOT be distinguishable from a wrong
-  PLAINTEXTKEYBLOB. The service goes on with a pseudorandom value of the blob's size: Go's
+  PLAINTEXTKEYBLOB. The service goes on with a pseudorandom value of the blob's size. The decoy's size is the blob's,
+  44 bytes: SQL Server's PLAINTEXTKEYBLOB is always 44 bytes (the 12-byte header, the key and zeros). Use Go's
   `rsa.DecryptPKCS1v15SessionKey` with a random 44-byte decoy, or OpenSSL 3.2+ implicit rejection. The header check
   then fails the same way. It is one `422 invalid_input`, under the same rate limit and audit.
 - **Where v1.5 is allowed.** Only where the service performs the RSA operation itself, i.e. a key it holds (sealed).
@@ -49,7 +52,8 @@ type, not the service's.
   is every KMS: AWS and GCP decrypt OAEP only, Key Vault's RSA1_5 and Transit are not used. If SQL Server
   Connector's wrap proves to be v1.5, the owner decides on v1.5 through Key Vault again, with that measurement.
 - **Key sizes**: 1024-4096 bits (a modulus of 128-512 bytes, as 048). A 1024-bit key can only be sealed, because
-  Key Vault and AWS KMS hold no RSA under 2048. A service refuses a smaller or larger key at write, by name. An input
+  Key Vault and AWS KMS hold no RSA under 2048. A service refuses a key outside 1024-4096 bits where it takes the key in (an import or a write), by
+  name. An input
   whose size is not the key's modulus is `422`.
 
 ### EKM (`ASYMMETRIC KEY` in Azure Key Vault)
@@ -71,7 +75,8 @@ Two ways, for the owner to choose (*Open*):
   'certificates'])` after `CREATE PERSISTENT SECRET … IN corp`. DuckDB passes `CREATE SECRET`'s options only to the
   type's own function, so this cannot be an option there.
 - **(b) the operator's configuration**, keyed by the type name as an opaque string. This is tresor-server#119's
-  `public_params`. It needs no protocol change, but a type name stays the key.
+  `public_params`. It needs no protocol change, but a type name stays the key. tresor-server keeps it only as an
+  interim, until (a) is in protocol.md.
 
 Either way the reference server loses its built-in list for `mssql_backup_key`.
 
