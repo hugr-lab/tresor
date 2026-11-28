@@ -78,7 +78,9 @@ Two ways, for the owner to choose (*Open*):
   `public_params`. It needs no protocol change, but a type name stays the key. tresor-server keeps it only as an
   interim, until (a) is in protocol.md.
 
-Either way the reference server loses its built-in list for `mssql_backup_key`.
+Either way the reference server loses its built-in list for `mssql_backup_key`. What mssql needs public for a
+holder of `use` is the thumbprints (`thumbprints` or `thumbprint`), plus the EKM identifier once it is named. It reads
+`certificates` only from the material. A secret with no public thumbprint is listed, but never chosen.
 
 ### Mode B: delivered keys
 
@@ -100,19 +102,23 @@ reaches the DuckDB process's memory.
 
 ## Testing
 
-- **The reference server**: the 2019 and 2022 vectors (24 files: 12 per version, enc and TDE) with their test-only
-  certificates and keys, from mssql-extension's fixtures. Also: OAEP then v1.5; the `context.padding` hint; a v1.5
-  padding failure answered like a wrong blob; a 1024-bit key; a key outside 1024-4096 refused at write.
+- **The reference server**: the 2019 and 2022 vectors in `test/data/mint/v15`, with their provenance in its
+  README. That is 5 vectors per version (3 backup keys and 2 TDE DEKs), each a wrapped blob and the expected blob,
+  plus each version's two test-only certificates and their keys. All of them are checked to unwrap under v1.5 only.
+  Also: OAEP then v1.5; the `context.padding` hint; a v1.5 padding failure answered like a wrong blob; a 1024-bit
+  key; a key outside 1024-4096 refused where it is taken in.
 - **Conformance** (test/sql/conformance/mint.test): a v1.5 vector when the service advertises it (an env var, as the
   others).
 - **The acceptance**, which is the release gate (agreed with mssql-extension and tresor-server):
   - SQL Server 2017, 2019, 2022 and 2025. For each: all algorithms (AES-128, AES-192, AES-256, TRIPLE_DES_3KEY),
     ZSTD (2025), CHECKSUM and NO_CHECKSUM, striped, a second certificate, a differential over its full, TDE in every
     form, a rotated DEK, and EKM (2022 and 2025, through Key Vault);
-  - mode A (computed) and mode B (delivered: PEM, PVK and PFX, with and without a password);
+  - mode A (computed) and mode B (delivered: PEM, PVK, PFX and bare PKCS#8 DER, each with and without a
+    password);
   - direct login, and a duckdb-acl session on hugr-node;
-  - every read must match the read with local keys and plain_full. `mssql_backup_info` must equal RESTORE, and the
-    mints per open must be as expected;
+  - every read must match the read with local keys and plain_full. `mssql_backup_info` must equal RESTORE. The mints
+    per open must be as expected: one per key layer (the backup key, plus the DEK for TDE), shared by a striped set's
+    families and by a history read's files, and keyed by storage, secret, thumbprint and blob;
   - negatives: revoked `use` in a live session, an unknown certificate, `429`, a wrong-size input, a key that does
     not match its certificate (B);
   - against tresor-server (sealed keys, plus a temporary Azure stand for Key Vault), and the same run against the
