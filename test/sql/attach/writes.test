@@ -294,3 +294,61 @@ DROP PERSISTENT SECRET in_a_transaction FROM corp;
 
 statement ok
 DROP PERSISTENT SECRET by_default FROM corp;
+
+# --- tresor_unwrap_key (specs/050): the service's own key secret, written through tresor ----------------------------
+
+# never DuckDB's memory or local file, which would keep the keys
+statement error
+CREATE SECRET uk_local (TYPE tresor_unwrap_key, KEYS '-----BEGIN PRIVATE KEY-----');
+----
+only IN an attached tresor service
+
+statement error
+CREATE PERSISTENT SECRET uk_file (TYPE tresor_unwrap_key, KEYS '-----BEGIN PRIVATE KEY-----');
+----
+only IN an attached tresor service
+
+statement error
+CREATE PERSISTENT SECRET uk_empty IN corp (TYPE tresor_unwrap_key, KEYS '');
+----
+KEYS is required
+
+# the keys' text, never a list - and never a key in an error: a list or a struct is refused by a fixed message (DuckDB
+# casts it to its text first, which never fails, so its own cast error never quotes a key)
+statement error
+CREATE PERSISTENT SECRET uk_list IN corp (TYPE tresor_unwrap_key, KEYS ['-----BEGIN PRIVATE KEY-----shown-never']);
+----
+KEYS is the PEM text itself - several keys one after another in one string, not a list
+
+statement error
+CREATE PERSISTENT SECRET uk_struct IN corp (TYPE tresor_unwrap_key, KEYS {'k': '-----BEGIN PRIVATE KEY-----shown-never'});
+----
+KEYS is the PEM text itself - several keys one after another in one string, not a list
+
+# leading whitespace (a heredoc's, a file's) is not the key
+statement ok
+CREATE PERSISTENT SECRET uk_ws IN corp (TYPE tresor_unwrap_key, KEYS '
+  -----BEGIN PRIVATE KEY-----ws');
+
+statement ok
+DROP PERSISTENT SECRET uk_ws FROM corp;
+
+statement error
+CREATE PERSISTENT SECRET uk_blank IN corp (TYPE tresor_unwrap_key, KEYS '
+  ');
+----
+KEYS is required
+
+statement ok
+CREATE PERSISTENT SECRET uk IN corp (TYPE tresor_unwrap_key, KEYS '-----BEGIN PRIVATE KEY-----one
+-----BEGIN PRIVATE KEY-----two');
+
+# written as the keys' text, and redacted even from tresor_secret_param (this fake lists it back; a real service never
+# lists its own types)
+query I
+SELECT tresor_secret_param('uk', 'keys');
+----
+VARCHAR <redacted>
+
+statement ok
+DROP PERSISTENT SECRET uk FROM corp;

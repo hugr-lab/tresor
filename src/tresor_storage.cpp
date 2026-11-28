@@ -186,51 +186,32 @@ string Encode(const string &segment) {
 	return out;
 }
 
+//! The operation a param's value names, `mint+<operation>://...` (specs/050), or empty: the reference to what
+//! computes it, which a consumer checks with secret_compute::IsComputed(value, operation).
+string OperationOf(const string &value) {
+	static constexpr const char *PREFIX = "mint+";
+	if (value.compare(0, 5, PREFIX) != 0) {
+		return string();
+	}
+	auto end = value.find("://", 5);
+	if (end == string::npos || end == 5) {
+		return string();
+	}
+	auto operation = value.substr(5, end - 5);
+	for (auto c : operation) {
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+			return string();
+		}
+	}
+	return operation;
+}
+
 //! Keys redacted whatever the service says: a conservative net under a service that forgets to.
 const vector<string> &AlwaysRedacted() {
 	static const vector<string> keys {"secret",      "password",         "token",        "session_token",
 	                                  "private_key", "client_secret",    "bearer_token", "access_token",
 	                                  "account_key", "connection_string"};
 	return keys;
-}
-
-//! A descriptor's `public` (specs/048): kept as JSON text, typed later where a connection parses the type. None
-//! without `use` (an administrator's view: never chosen by a consumer), and never a key tresor always redacts (a
-//! misconfigured service would show a password to every lister).
-void ReadPublic(yyjson_val *item, Descriptor &d) {
-	auto shown = yyjson_obj_get(item, "public");
-	if (!shown || !yyjson_is_obj(shown) || !d.May("use")) {
-		return;
-	}
-	size_t idx, max;
-	yyjson_val *key, *value;
-	yyjson_obj_foreach(shown, idx, max, key, value) {
-		auto name = StringUtil::Lower(yyjson_get_str(key));
-		auto &always = AlwaysRedacted();
-		if (std::find(always.begin(), always.end(), name) != always.end()) {
-			continue;
-		}
-		Descriptor::PublicParam param;
-		param.key = name;
-		yyjson_val *typed = value;
-		if (yyjson_is_obj(value)) {
-			param.type = Str(value, "type");
-			typed = yyjson_obj_get(value, "value");
-			if (param.type.empty() || !typed) {
-				continue;
-			}
-		} else if (!yyjson_is_str(value)) {
-			continue; // neither a string nor {type, value}
-		}
-		size_t length = 0;
-		auto text = yyjson_val_write(typed, 0, &length);
-		if (!text) {
-			continue;
-		}
-		param.json = string(text, length);
-		free(text);
-		d.public_params.push_back(std::move(param));
-	}
 }
 
 //! httpfs's refresh recipe: never taken from a service secret (it would refresh through the reader's own
@@ -587,7 +568,6 @@ vector<Descriptor> FetchDescriptors(const Caller &caller) {
 		d.dynamic = dynamic && yyjson_is_true(dynamic);
 		d.updated_at = Str(item, "updated_at");
 		d.version = Str(item, "version");
-		ReadPublic(item, d);
 		if (d.provider.empty()) {
 			d.provider = "config";
 		}
@@ -875,7 +855,7 @@ vector<Descriptor> TresorSecretStorage::Refresh(const Caller &caller) {
 unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &caller, View &view, const Descriptor &d,
                                                              optional_ptr<CatalogTransaction> transaction,
                                                              const string &kind,
-                                                             optional_ptr<vector<string>> operations,
+                                                             optional_ptr<vector<std::pair<string, string>>> operations,
                                                              optional_ptr<int> failed_status) {
 	auto now = NowSeconds();
 	optional_ptr<ClientContext> context = transaction ? transaction->context : nullptr;
@@ -981,14 +961,20 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			                            name, d.name);
 		}
 	}
-	// specs/048: a param only the service's mint serves is the marker in the secret - not redacted, holding nothing
-	vector<string> declared;
-	auto listed_operations = yyjson_obj_get(root, "operations");
-	if (listed_operations && !yyjson_is_null(listed_operations)) {
-		if (!yyjson_is_arr(listed_operations)) {
-			throw InvalidInputException("tresor: the secret %s of %s came with operations that are not a list", d.name,
-			                            caller.session->Info().host);
+	// specs/050: a param only the service's mint serves holds, instead of its value, the service's reference to the
+	// operation that computes it - `private_key = 'mint+unwrap://...'` (secret_compute::IsComputed) - kept as the
+	// value, so a secret written back keeps it
+	vector<std::pair<string, string>> declared;
+	for (auto &entry : secret->secret_map) {
+		auto &value = entry.second;
+		if (value.type().id() == LogicalTypeId::VARCHAR && !value.IsNull()) {
+			auto operation = OperationOf(StringValue::Get(value));
+			if (!operation.empty()) {
+				declared.emplace_back(StringUtil::Lower(entry.first.GetIdentifierName()), operation);
+			}
 		}
+	}
+	if (!declared.empty()) {
 		auto capabilities = caller.session->Info().capabilities;
 		auto mint = capabilities.find("mint");
 		if (mint == capabilities.end() || !mint->second) {
@@ -997,21 +983,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			    "serve them (capabilities.mint)",
 			    d.name, caller.session->Info().host);
 		}
-		for (auto &operation : StrList(listed_operations)) {
-			auto lowered = StringUtil::Lower(operation);
-			if (secret->secret_map.find(Identifier(lowered)) != secret->secret_map.end()) {
-				throw InvalidInputException("tresor: the secret %s of %s declares %s both a param and computed", d.name,
-				                            caller.session->Info().host, operation);
-			}
-			secret->secret_map[Identifier(lowered)] = Value(secret_compute::MARKER);
-			declared.push_back(lowered);
-		}
 	}
 	for (auto &redact : StrList(yyjson_obj_get(root, "redact_keys"))) {
-		auto lowered = StringUtil::Lower(redact);
-		if (std::find(declared.begin(), declared.end(), lowered) == declared.end()) {
-			secret->redact_keys.insert(Identifier(lowered));
-		}
+		secret->redact_keys.insert(Identifier(StringUtil::Lower(redact))); // a computed one too: shown, never used
 	}
 	for (auto &redact : AlwaysRedacted()) {
 		if (secret->secret_map.find(Identifier(redact)) != secret->secret_map.end()) {
@@ -1123,43 +1097,11 @@ vector<SecretEntry> TresorSecretStorage::AllSecrets(optional_ptr<CatalogTransact
 		return out;
 	}
 	// descriptors only: listing never fetches material
-	optional_ptr<ClientContext> context = transaction ? transaction->context : nullptr;
 	for (auto &d : list) {
 		if (Lookupable(d)) {
 			auto secret =
 			    make_uniq<KeyValueSecret>(d.scope, Identifier(d.type), Identifier(ProviderOf(d)), Identifier(d.name));
-			// specs/048: the public params a consumer chooses by, never material - as its type's own class, so a
-			// consumer reads them as it reads the secret it then fetches (specs/032)
-			auto shown = PublicValues(d, context);
-			if (shown.empty()) {
-				out.push_back(EntryOf(std::move(secret)));
-				continue;
-			}
-			for (auto &param : shown) {
-				secret->secret_map[Identifier(param.first)] = std::move(param.second);
-			}
-			auto deserialize = DeserializerOf(db, secret->GetType());
-			unique_ptr<const BaseSecret> listed;
-			try {
-				listed = AsType(deserialize, secret->Clone());
-			} catch (std::exception &) {
-				listed = std::move(secret); // listing never fails: the key-value secret, as without public params
-			}
-			out.push_back(EntryOf(std::move(listed)));
-		}
-	}
-	return out;
-}
-
-vector<std::pair<string, Value>> TresorSecretStorage::PublicValues(const Descriptor &d,
-                                                                   optional_ptr<ClientContext> context) {
-	vector<std::pair<string, Value>> out;
-	for (auto &param : d.public_params) {
-		try {
-			JsonDoc doc(param.json, YYJSON_READ_NUMBER_AS_RAW);
-			out.emplace_back(param.key, ProtocolValue(d.name, param.key, param.type, doc.Root(), context));
-		} catch (std::exception &) {
-			continue; // a type that does not parse here (no connection), or a value that is not one: not shown
+			out.push_back(EntryOf(std::move(secret)));
 		}
 	}
 	return out;

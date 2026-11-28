@@ -120,8 +120,8 @@ fixes only what a client sees.
 - `capabilities.variables` — whether the optional [variables](#variables) resources exist. Absent
   means `false`.
 - `capabilities.mint` — whether the service serves [computed parameters](#computed-parameters).
-  Absent means `false`: a client never calls the mint route, and refuses a material that declares
-  `operations`.
+  Absent means `false`: a client never calls the mint route, and refuses a material with a computed
+  parameter.
 
 ## Identity
 
@@ -162,6 +162,11 @@ create.
 | `PATCH` | `/v1/secrets/{name}` | `{"comment": "…"}` — requires `annotate` |
 | `POST` | `/v1/secrets/{name}/mint` | a [computed parameter](#computed-parameters) from the caller's input — requires `use` |
 
+**Values are the type's.** What a secret's params may hold is the business of the application that
+owns its type (the DuckDB extension that registers it). Neither a service nor a client checks a
+value by its content: a service stores what it is given. A service checks only the values of its
+own types (below).
+
 ### Descriptor
 
 ```json
@@ -186,21 +191,17 @@ picks. It may cache material; a dynamic secret's no longer than its `expires_at`
 `permissions` lists the verbs **the caller** holds on this secret, and is always a list (possibly
 empty): `["use"]` for a user whose roles are granted it, the management verbs for an administrator.
 
-A descriptor MAY carry **`public`**: parameters, typed as in [material](#material), that a consumer
-chooses among secrets by without fetching material (a key's certificates and their thumbprints):
+A descriptor carries no parameters: a consumer that must choose among several secrets of a type
+(a backup key by the certificate a backup names) takes those of the longest scope that matches, as
+DuckDB's lookup does, fetches each and checks its material. A caller allowed to fetch a secret may read it.
 
-```json
-"public": {
-  "thumbprints": {"type": "VARCHAR[]", "value": ["9A1F…", "3C07…"]},
-  "certificates": {"type": "VARCHAR[]", "value": ["MIID…", "MIIE…"]}
-}
-```
-
-- A service puts `public` only on a descriptor whose `permissions` hold `use`: a consumer that
-  chooses by it must be able to read and compute the secret it chose.
-- It MUST NOT put there a key it lists in `redact_keys`, generates, or serves by an operation
-  (keys compared case-insensitively). The same values are in the material.
-- Which parameters are public is the service's configuration (tresor-server: by the secret's type).
+**A service's own types.** A service MAY keep secrets of types of its own, that serve the service
+itself and never a client: tresor-server's `tresor_service_login`, and `tresor_unwrap_key`
+([`unwrap`](#unwrap)). Such a secret is never listed, and a read of its material is `404` as for a
+missing one. Its grants are the type's: a `tresor_unwrap_key` refuses any (`422 invalid_secret`), and
+a `tresor_service_login`'s `use` lets a caller use the login through `mint+login://`. A replace never changes a secret's
+type into or out of such a type (`422 invalid_secret`). An administrator writes, replaces,
+annotates and drops it as any other.
 
 ### Material
 
@@ -220,9 +221,13 @@ chooses among secrets by without fetching material (a key's certificates and the
 }
 ```
 
-- `operations` — optional: the parameters of this secret that only the
-  [mint](#computed-parameters) serves (`["unwrap"]`), never in `params` nor in `redact_keys`. A key
-  in both `operations` and `params` makes the material invalid: a client refuses it.
+- A parameter that only the [mint](#computed-parameters) serves holds, in `params`, the service's
+  reference to the operation that computes it, instead of its value: a backup key's
+  `"private_key": "mint+unwrap://…"` (a `VARCHAR`), served as stored. The reference names what
+  computes it and holds nothing secret; a generated parameter's reference (`mint+login://…`) is the
+  service's to resolve and never served so. The form is reserved: a `VARCHAR` a service serves that
+  begins `mint+<operation>://` (an operation is lower case: `[a-z0-9_-]+`) is a computed parameter of
+  an operation it serves, never a literal; a client treats it so.
 
 Parameters are typed so a secret round-trips into DuckDB without loss: `{"type": "<DuckDB logical
 type>", "value": <JSON>}`; a bare string is shorthand for `VARCHAR`. Nested values (`MAP`, `STRUCT`,
@@ -266,12 +271,15 @@ downstream server, or a claim of their token:
 
 Some values need an **input** from the caller, not only their identity: SQL Server's backup key is
 an RSA private key, and what a reader needs is not the key but the unwrap of one blob the backup
-carries. A secret's material lists such parameters in `operations`; the key never leaves the service.
+carries. Such a parameter holds, instead of its value, the service's reference to the operation
+that computes it, `mint+<operation>://…` - a backup key's `private_key = 'mint+unwrap://…'` - and
+the key never leaves the service. A client keeps the reference as the parameter's value: a secret
+read back and written again keeps it.
 
 `POST /v1/secrets/{name}/mint`:
 
 ```json
-{"param": "unwrap", "input": "<base64>", "context": {"thumbprint": "9A1F…"}}
+{"param": "private_key", "operation": "unwrap", "input": "<base64>", "context": {"thumbprint": "9A1F…"}}
 ```
 
 answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
@@ -279,18 +287,20 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 - **Bytes.** `input` and `value` are base64, standard alphabet, padded. The input is at most 64 KiB;
   a service caps each operation lower (`unwrap`: 512 bytes).
 - **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
-  `thumbprint`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
+  `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
   grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
-  cannot see is `404`, as every read; a `param` the secret does not declare in `operations` is
-  `404 not_found` too (a client never sends one: it knows the material's `operations`).
+  cannot see is `404`, as every read; an `operation` the param does not name (an operation is lower
+  case; another spelling is another operation), and a `param` whose value in the secret is not the reference
+  `mint+<operation>://…` to the request's `operation` is `404 not_found` too (a client never sends
+  one: it reads the material, and sends the operation the value names).
 - **One failure for the computation.** An input or context the operation cannot compute is
   `422 invalid_input` with one fixed detail, whatever the cause (for `unwrap`: malformed base64, a
-  wrong size, an unknown thumbprint, a wrong key, bad padding, a result that is not a
+  wrong size, an unknown thumbprint, a wrong key, bad padding (either), a result that is not a
   PLAINTEXTKEYBLOB). The status and the detail MUST NOT tell the causes apart nor say at which step
   it failed, and a computed byte is never echoed. A service SHOULD NOT let the time of the answer
   tell them apart either (a key management service's own latency is outside its control). A body
-  that is not such an object (no `param`, an `input` that is not a string) is `422 invalid_input`
+  that is not such an object (no `param` or `operation`, an `input` that is not a string) is `422 invalid_input`
   too.
 - **Not cached, unless the service says so.** A client computes each use with a request, so a
   revoked grant fails the next mint. `cache_ttl` (seconds) lets a client reuse the value for the
@@ -302,34 +312,64 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `Retry-After`, the caller made too many (this route only); `503 service_unavailable`, what
   computes it is unreachable now; `500 service_error`, it will not work until an operator acts.
 - **Audit** (the service's): the secret, the caller (under delegation both identities), the param,
-  the input's SHA-256, the context and the outcome (`ok`, `invalid_input`, `rate_limited`,
-  `denied`, `refused`). Never the input's content or the value.
-- **Writes.** How a service stores what computes a parameter is its own, not part of the protocol,
-  like a generated parameter's. A client shows an operation's parameter in the DuckDB secret as the
-  marker `computed`; a service MUST refuse a write that stores `computed` as an operation's
-  parameter (a secret read back and written again).
+  the operation, the input's SHA-256, the context and the outcome (`ok`, `invalid_input`,
+  `rate_limited`, `denied`, `refused`, `not_found`, `error`). Never the input's content or the value.
+- **Writes.** What the reference names, and how a service stores what computes it, is the
+  service's own, not part of the protocol, like a generated parameter's. A service stores what it is
+  given and refuses nothing by value, beyond its own syntax: a reference it cannot parse, an
+  operation it does not serve, or a literal that would be served as a reference (`422
+  invalid_secret`, naming the parameter). A secret holding references (`ref+…`, `mint+…`) is written
+  only by an administrator, as every secret is ([Permissions](#permissions)): what such a reference
+  reaches is bounded by what the service itself may read, so a service's administrators are trusted
+  with that, and its sources are kept narrow.
 
 #### `unwrap`
 
-The first operation, for a secret holding SQL Server's backup certificates (`mssql_backup_key`):
+The first operation: it unwraps SQL Server's backup and TDE keys. It is defined by the params of the
+secret it reads, whatever the secret's type:
 
+- **The keys**: the certificates the secret lists, `certificates` (`VARCHAR[]`, base64 DER) or
+  `certificate`, whose thumbprints are the SHA-1 of the DER (hex, compared case-insensitively). They
+  are the only keys the operation unwraps with: a key whose public key is not one of theirs is never
+  used. For a key a key management service holds non-exportable (SQL Server's EKM `ASYMMETRIC KEY`
+  in Azure Key Vault), the secret lists the keys' thumbprints as SQL Server shows them
+  (`thumbprints`, from `sys.asymmetric_keys`) instead of certificates, and the service decrypts in
+  the KMS with the padding its provider uses (Key Vault's EKM: RSA-OAEP with SHA-1). One secret
+  serves every key it lists, so a rotation adds one to the secret.
 - **Input**: the wrapped key as SQL Server stores it in the backup - CryptoAPI's little-endian byte
-  order, the modulus's size (128-512 bytes). The service reverses the bytes before it decrypts.
-- **Decryption**: RSA-OAEP with SHA-256 for both the hash and MGF1, no label, never PKCS#1 v1.5 - by
-  the private key of the certificate whose SHA-1 thumbprint (of its DER, hex, compared
-  case-insensitively) is `context.thumbprint`. A client SHOULD send it (the backup's header names
-  it). Without one a service MAY try the secret's keys (OAEP's check tells the right one) or, when
-  the secret lists more than one certificate, answer `invalid_input`.
+  order, the modulus's size (128-512 bytes, keys of 1024-4096 bits). The service reverses the bytes
+  before it decrypts; an input of another size than the chosen key's modulus is `invalid_input`.
+- **Context**: `thumbprint` - the certificate the backup's header names; a client SHOULD send it.
+  Without one the service tries each of the secret's keys (the value's check tells the right one) or,
+  when the secret lists more than one certificate, MAY answer `invalid_input`. `padding`
+  (`oaep-sha256` | `pkcs1v15`), optional, restricts the decryption to one padding; a value that does
+  not match the input, or an unknown one, is `invalid_input`.
+- **Decryption**: RSA-OAEP with SHA-256 for both the hash and MGF1, no label (SQL Server 2025); then,
+  where OAEP fails, a service MAY decrypt **PKCS#1 v1.5** (SQL Server 2017-2022) - only:
+  - where the service performs the RSA operation itself, with a private key it reads - never through
+    a key management service that tells a padding failure apart (by its answer or its time);
+  - with **implicit rejection**: a padding failure yields a pseudorandom value that fails the
+    value's check like any wrong blob (for 44 bytes, Go's `rsa.DecryptPKCS1v15SessionKey` with a
+    fresh random decoy; OpenSSL 3.2+'s implicit rejection);
+  - at a **uniform cost**: every `invalid_input` to a well-formed request costs both paddings for every key the
+    service tries, so neither the answer nor its time tells at which step or with which key it
+    failed.
+
+  A service that does not decrypt v1.5 answers such an input `invalid_input`, as any.
 - **Value**: the decrypted PLAINTEXTKEYBLOB as decrypted: a 12-byte header - `bType` 0x08,
   `bVersion` 0x02, a reserved u16, `aiKeyAlg` u32 (0x660E AES-128, 0x660F AES-192, 0x6610
   AES-256, 0x6603 3DES), `dwKeySize` u32, every integer little-endian - then the key (16, 24, 32 or
   24 bytes), which SQL Server pads with zeros to 44 bytes. A service checks the header, the
   algorithm, that the size matches and that the bytes it covers are present, and answers
   `invalid_input` otherwise.
-- **Keys**: the certificates a secret lists (`certificates`, `thumbprints`) are the only keys it
-  unwraps with: a key (a key management service's key version) whose public key is not one of
-  theirs is never used. One secret serves every certificate it lists, so a rotation (a new
-  certificate) adds one to the secret.
+- **Audit** adds the key's size and the padding that decrypted it.
+
+Where the private keys live is the service's own, as for every operation. The reference server
+and tresor-server share one form, which the conformance suite seeds: a secret of the service's own
+type **`tresor_unwrap_key`** holding `keys` (one text of one or more PEM blocks, or a list; PEM or base64 PKCS#8 / PKCS#1),
+redacted, referenced as `mint+unwrap://key/<name>`. A write that references a key secret is refused
+unless the writer holds `update` on it (`422 invalid_secret`). A certificate that matches none of its keys
+is not refused at write: such an unwrap is `invalid_input`, as any.
 
 ### Conditional writes
 
@@ -554,9 +594,10 @@ variables. It checks what a client can observe:
 - generated parameters in the services' shared `mint+` syntax, only for a service that implements it
   (`TRESOR_CONFORMANCE_GENERATORS`);
 - computed parameters, only for a service that serves them (`TRESOR_CONFORMANCE_MINT`): a secret
-  with an operation, its descriptor's public params (absent without `use`), an `unwrap` of known
-  vectors with and without the thumbprint, an input that does not compute and an unknown thumbprint
-  answered alike, a caller without `use`.
+  with an operation, no parameters on its descriptor, an `unwrap` of known vectors (OAEP) with and
+  without the thumbprint, an input that does not compute and an unknown thumbprint answered alike, a
+  caller without `use`; PKCS#1 v1.5 vectors (SQL Server 2019, 2022) only for a service that decrypts
+  them (`TRESOR_CONFORMANCE_MINT_V15`).
 
 This page is normative; the suite checks it and never requires what the page does not. It grows as
 the page does (by additions). The [reference server](./reference-server.md) passes it in CI, next to

@@ -26,7 +26,7 @@ a sqllogictest can only steer the fake through what it attaches:
                grant the node's own rights apply, for the grant's user; writes under a grant are refused
     shifty     like acting, but its discovery names another audience ("payroll-api") than the node's token has
     mint       computed params (specs/048): its own secrets (MINT_SECRETS) with an `unwrap` operation computed as a
-               known function of the input (no crypto: the client only carries bytes), public params, cache_ttl, and
+               known function of the input (no crypto: the client only carries bytes), cache_ttl, and
                every answer of the mint route on demand; mint2 is a second service of the same secrets, computing
                another function; nomint serves the same secrets without capabilities.mint
     consumers  its own secrets (consumer_secrets, specs/033), for the extensions that consume them: an s3 secret for
@@ -195,28 +195,30 @@ FETCHED = {}  # secret name -> material fetches
 MINT_REALMS = {"mint", "mint2", "nomint"}
 CERTS = {"type": "VARCHAR[]", "value": ["MIIC-ONE", "MIIC-TWO"]}
 THUMBS = {"type": "VARCHAR[]", "value": ["9A1F00", "3C0700"]}
+UNWRAP = "mint+unwrap://key/fake"  # a computed param holds its reference (specs/050)
 MINT_SECRETS = {
-    # the backup key: unwrap computed, its certificates public
-    "bk": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
-           "params": {"certificates": CERTS, "thumbprints": THUMBS},
-           # a misconfigured service that shows a password: the client drops it
-           "public": {"certificates": CERTS, "thumbprints": THUMBS, "password": "shown-by-mistake"}},
+    # the backup key: unwrap computed; a consumer chooses it by scope, then checks the material's thumbprints
+    "bk": {"type": "mssql_backup_key", "scope": ["az://backups/"], "permissions": ["use"], 
+           "params": {"certificates": CERTS, "thumbprints": THUMBS, "private_key": UNWRAP}},
+    # the same certificate under a shorter scope: never a candidate where bk's scope matches (specs/050)
+    "bk_shallow": {"type": "mssql_backup_key", "scope": ["az://"], "permissions": ["use"], 
+                   "params": {"certificates": CERTS, "thumbprints": THUMBS, "private_key": UNWRAP}},
     # the same, and the service lets a client reuse a value for 60 s
-    "bk_cached": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
-                  "params": {"certificates": CERTS}, "public": {"certificates": CERTS}, "cache_ttl": 60},
-    # an administrator's view: public shown by the service, but no use - the client drops it
-    "bk_admin": {"type": "mssql_backup_key", "scope": [], "permissions": ["annotate"], "operations": ["unwrap"],
-                 "params": {"certificates": CERTS}, "public": {"certificates": CERTS}},
-    # a material that declares a param both computed and a value: refused
-    "bk_both": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
-                "params": {"unwrap": "a-value"}},
+    "bk_cached": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], 
+                  "params": {"certificates": CERTS, "private_key": UNWRAP}, "cache_ttl": 60},
+    # an administrator's view: no use
+    "bk_admin": {"type": "mssql_backup_key", "scope": [], "permissions": ["annotate"], 
+                 "params": {"certificates": CERTS, "private_key": UNWRAP}},
+    # a key in the param, not a reference: nothing to compute (mode B)
+    "bk_key": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
+               "params": {"certificates": CERTS, "private_key": "LS0tLS1CRUdJTi1mYWtlLWtleQ=="}},
     # a plain secret: nothing computed
     "plain": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"certificates": CERTS}},
     # the mint's answers on demand: the input names one (below)
-    "bk_answers": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
-                   "params": {}},
+    "bk_answers": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], 
+                   "params": {"private_key": UNWRAP}},
     # the test's controls, through a mint: revoke:<name>, grant:<name>, bump:<name> (its version)
-    "ctl": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"], "params": {}},
+    "ctl": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"private_key": UNWRAP}},
 }
 MINTS = {}        # secret name -> mint requests
 MINT_STATE = {}   # secret name -> {"revoked": bool, "version": n}
@@ -954,8 +956,6 @@ class Handler(BaseHTTPRequestHandler):
                  version=str(7 + state.get("version", 0)))
         if state.get("revoked"):
             d["permissions"] = []
-        if "public" in sec:
-            d["public"] = sec["public"]
         return d
 
     def mint_get(self, realm, rest):
@@ -977,8 +977,6 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             FETCHED[name] = FETCHED.get(name, 0) + 1
         body = dict(d, params=dict(sec["params"]), redact_keys=[], expires_at=None)
-        if sec.get("operations"):
-            body["operations"] = sec["operations"]
         self.send(200, body)
 
     def mint_post(self, realm, rest):
@@ -998,7 +996,12 @@ class Handler(BaseHTTPRequestHandler):
         if revoked or "use" not in sec["permissions"]:
             self.problem(403, "no_verb", "the caller's roles do not hold use")
             return
-        if request.get("param") not in sec.get("operations", []):
+        param, operation = request.get("param") or "", request.get("operation") or ""
+        if not param or not operation:  # an incomplete body: the one invalid_input (specs/050)
+            self.problem(422, "invalid_input", "the input does not compute")
+            return
+        # the param's value names the operation that computes it (specs/050); the request must name the same
+        if operation != "unwrap" or not str(sec["params"].get(param, "")).startswith("mint+%s://" % operation):
             self.problem(404, "not_found", "no such operation")
             return
         try:
@@ -1136,8 +1139,8 @@ class Handler(BaseHTTPRequestHandler):
                        "params": {"trace_seen": self.headers.get("traceparent", "none")}, "redact_keys": []},
         }
         if realm == "actmint":  # specs/048: computed for the effective user, a value reusable for 60 s
-            listing["sess_bk"] = {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {},
-                                  "redact_keys": [], "operations": ["unwrap"]}
+            listing["sess_bk"] = {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
+                                  "params": {"private_key": UNWRAP}, "redact_keys": []}
         if rest == "/v1/secrets":
             self.send(200, [descriptor(n, sec) for n, sec in listing.items()])
             return
@@ -1157,8 +1160,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         sec = listing[name]
         body = dict(descriptor(name, sec), params=sec["params"], redact_keys=[], expires_at=None)
-        if sec.get("operations"):
-            body["operations"] = sec["operations"]
         self.send(200, body)
 
     def actmint_post(self, rest):

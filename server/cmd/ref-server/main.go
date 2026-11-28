@@ -35,6 +35,9 @@ func main() {
 }
 
 func run(configPath string, log *slog.Logger) error {
+	if err := api.RuntimeSupported(); err != nil {
+		return err
+	}
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err

@@ -34,13 +34,6 @@ struct Descriptor {
 	bool dynamic = false;
 	string updated_at;
 	string version;
-	//! specs/048: the descriptor's public params - key, type and the value's JSON text (parsed where a connection is)
-	struct PublicParam {
-		string key;
-		string type;
-		string json;
-	};
-	vector<PublicParam> public_params;
 
 	bool May(const string &verb) const {
 		return std::find(permissions.begin(), permissions.end(), verb) != permissions.end();
@@ -114,9 +107,6 @@ public:
 	//! no message carries the input or a computed byte.
 	bool Compute(ClientContext &context, const secret_compute::ComputeRequest &request,
 	             secret_compute::ComputedValue &out, secret_compute::ComputeError &error) noexcept;
-	//! The descriptor's public params as DuckDB values (a type that does not parse is left out).
-	static vector<std::pair<string, Value>> PublicValues(const Descriptor &descriptor,
-	                                                     optional_ptr<ClientContext> context);
 
 	//! An audited operation of this storage's service, as `caller` (specs/011).
 	Audited Audit(const string &kind, const Caller &caller, optional_ptr<ClientContext> context);
@@ -138,8 +128,9 @@ private:
 		int64_t refreshed_at = 0; // minted by a refresh (RefreshMaterial): parallel refreshes share it
 		int64_t valid_until = 0;
 		unique_ptr<const BaseSecret> secret;
-		bool typed = false;        // its type was registered when fetched: already of the type's class (specs/032)
-		vector<string> operations; // specs/048: the params only a mint serves
+		bool typed = false; // its type was registered when fetched: already of the type's class (specs/032)
+		//! specs/048, 050: the params only a mint serves, each with the operation its value names (mint+<operation>://)
+		vector<std::pair<string, string>> operations;
 	};
 	//! A computed value the service let the caller reuse (specs/048: `cache_ttl`).
 	struct MintCached {
@@ -172,7 +163,7 @@ private:
 	//! refresh) when it calls the service; a cache hit is counted, not emitted.
 	unique_ptr<const BaseSecret> MaterialOf(const Caller &caller, View &view, const Descriptor &descriptor,
 	                                        optional_ptr<CatalogTransaction> transaction, const string &kind = "lookup",
-	                                        optional_ptr<vector<string>> operations = nullptr,
+	                                        optional_ptr<vector<std::pair<string, string>>> operations = nullptr,
 	                                        optional_ptr<int> failed_status = nullptr);
 	//! Compute's body: throws what it does not map itself.
 	bool ComputeFor(ClientContext &context, const secret_compute::ComputeRequest &request,

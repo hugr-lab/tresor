@@ -16,10 +16,10 @@
 //   SELECT compute_consumer('bk', 'abc'::BLOB, '9A1F00', NULL);   -- the unwrap of the input, by the secret's storage
 //   SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'lab');      -- the secret of that storage
 //   SELECT compute_consumer_parallel('bk', 'abc'::BLOB, 8);       -- 8 threads at once with the statement's context
-//   SELECT compute_consumer_choose('3c0700');                     -- the storage and name whose public thumbprints hold
-//   it SELECT compute_consumer_after('bk', 'abc'::BLOB);             -- called again once the statement ended SELECT
-//   compute_consumer_last();                               -- ... and what that call answered SELECT
-//   compute_consumer_restamp();                            -- the registry stamped as another build's
+//   SELECT compute_consumer_choose('az://b/x.bak', '3c0700');     -- storage.name of the longest scope's secrets that
+//   hold it SELECT compute_consumer_after('bk', 'abc'::BLOB);              -- called again once the statement ended
+//   SELECT compute_consumer_last();                                -- ... and what that call answered
+//   SELECT compute_consumer_restamp();                             -- the registry stamped as another build's
 
 namespace duckdb {
 
@@ -79,14 +79,16 @@ ComputeRequest RequestOf(ClientContext &context, const string &name, const strin
                          const string &thumbprint) {
 	unique_ptr<SecretEntry> entry;
 	auto &secret = Find(context, name, storage, entry);
-	auto unwrap = secret.secret_map.find(Identifier("unwrap"));
-	if (unwrap == secret.secret_map.end() || unwrap->second.ToString() != secret_compute::MARKER) {
+	// specs/050: the private key, or the service's reference to the unwrap that stands for it
+	auto key = secret.secret_map.find(Identifier("private_key"));
+	if (key == secret.secret_map.end() || !secret_compute::IsComputed(key->second.ToString(), "unwrap")) {
 		throw InvalidInputException("compute_consumer: the secret '%s' has no computed unwrap", name);
 	}
 	ComputeRequest request;
 	request.storage = entry->storage_mode;
 	request.secret = secret.GetName().GetIdentifierName();
-	request.param = "unwrap";
+	request.param = "private_key";
+	request.operation = "unwrap";
 	request.input = input;
 	if (!thumbprint.empty()) {
 		request.context["thumbprint"] = thumbprint;
@@ -114,6 +116,20 @@ void ComputeFun(DataChunk &args, ExpressionState &state, Vector &result) {
 		}
 		result.SetValue(row, Value::BLOB(value.Data(), value.Size()));
 	}
+}
+
+//! The same request, expecting another operation than the secret's reference names (specs/050): NOT_COMPUTED.
+void ExpectFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = state.GetContext();
+	auto request = RequestOf(context, Text(args.data[0].GetValue(0)), string(),
+	                         StringValue::Get(args.data[1].GetValue(0)), string());
+	request.operation = Text(args.data[2].GetValue(0));
+	ComputedValue value;
+	ComputeError error;
+	if (!Registry(context)->Compute(context, request, value, error)) {
+		Throw(error);
+	}
+	result.Reference(Value::BLOB(value.Data(), value.Size()), count_t(args.size()));
 }
 
 //! Several threads computing at once with the statement's context, as a striped backup's readers do: how many got
@@ -148,14 +164,39 @@ void ParallelFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	result.Reference(Value::BIGINT(same.load()), count_t(args.size()));
 }
 
-//! The listed secret whose public thumbprints hold the thumbprint (chosen without material, as mssql chooses).
+//! The secrets that hold the thumbprint, chosen as mssql chooses (specs/050): those of the longest scope that
+//! matches the path, each fetched by name and checked in its material (a fetch that fails is skipped).
 void ChooseFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &context = state.GetContext();
-	auto wanted = StringUtil::Lower(Text(args.data[0].GetValue(0)));
+	auto path = Text(args.data[0].GetValue(0));
+	auto wanted = StringUtil::Lower(Text(args.data[1].GetValue(0)));
 	auto transaction = CatalogTransaction::GetSystemCatalogTransaction(context);
+	auto &manager = SecretManager::Get(context);
+	int64_t longest = NumericLimits<int64_t>::Minimum();
+	vector<std::pair<string, string>> candidates; // storage, name
+	for (auto &entry : manager.AllSecrets(transaction)) {
+		if (entry.secret->GetType().GetIdentifierName() != "mssql_backup_key") {
+			continue;
+		}
+		auto score = entry.secret->MatchScore(path);
+		if (score == NumericLimits<int64_t>::Minimum() || score < longest) {
+			continue;
+		}
+		if (score > longest) {
+			longest = score;
+			candidates.clear();
+		}
+		candidates.emplace_back(entry.storage_mode, entry.secret->GetName().GetIdentifierName());
+	}
 	vector<string> found;
-	for (auto &entry : SecretManager::Get(context).AllSecrets(transaction)) {
-		auto secret = dynamic_cast<const KeyValueSecret *>(entry.secret.get());
+	for (auto &candidate : candidates) {
+		unique_ptr<SecretEntry> fetched;
+		try {
+			fetched = manager.GetSecretByName(transaction, candidate.second, candidate.first);
+		} catch (std::exception &) {
+			continue; // not fetched: never another candidate's reason to fail
+		}
+		auto secret = fetched ? dynamic_cast<const KeyValueSecret *>(fetched->secret.get()) : nullptr;
 		if (!secret) {
 			continue;
 		}
@@ -165,7 +206,8 @@ void ChooseFun(DataChunk &args, ExpressionState &state, Vector &result) {
 		}
 		for (auto &thumbprint : ListValue::GetChildren(thumbprints->second)) {
 			if (StringUtil::Lower(thumbprint.ToString()) == wanted) {
-				found.push_back(entry.storage_mode + "." + secret->GetName().GetIdentifierName());
+				found.push_back(candidate.first + "." + candidate.second);
+				break;
 			}
 		}
 	}
@@ -245,8 +287,9 @@ void ComputeConsumerExtension::Load(ExtensionLoader &loader) {
 	auto text = LogicalType::VARCHAR;
 	auto blob = LogicalType::BLOB;
 	Register(loader, "compute_consumer", {text, blob, text, text}, blob, ComputeFun);
+	Register(loader, "compute_consumer_expect", {text, blob, text}, blob, ExpectFun);
 	Register(loader, "compute_consumer_parallel", {text, blob, LogicalType::INTEGER}, LogicalType::BIGINT, ParallelFun);
-	Register(loader, "compute_consumer_choose", {text}, text, ChooseFun);
+	Register(loader, "compute_consumer_choose", {text, text}, text, ChooseFun);
 	Register(loader, "compute_consumer_after", {text, blob}, LogicalType::BOOLEAN, AfterFun);
 	Register(loader, "compute_consumer_last", {}, text, LastFun);
 	Register(loader, "compute_consumer_restamp", {}, LogicalType::BOOLEAN, RestampFun);

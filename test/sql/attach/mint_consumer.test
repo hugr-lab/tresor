@@ -23,7 +23,7 @@ statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint' AS corp (INSECURE_HTTP true);
 
 statement ok
-SELECT corp.mint('ctl', 'unwrap', 'reset:'::BLOB);
+SELECT corp.mint('ctl', 'private_key', 'reset:'::BLOB);
 
 # found through the secret manager, computed by the storage it came from
 query I
@@ -36,16 +36,34 @@ SELECT compute_consumer('bk', 'abc'::BLOB, '9A1F00', NULL);
 ----
 K:cba|9A1F00
 
-# chosen by its public thumbprints, without material
+# chosen as mssql chooses (specs/050): the longest scope's candidates, each fetched and checked - bk_shallow holds
+# the same certificate under a shorter scope and is never one; the candidates that fail to fetch are skipped
 query I
-SELECT compute_consumer_choose('3c0700');
+SELECT compute_consumer_choose('az://backups/full.bak', '3c0700');
 ----
 corp.bk
 
+# outside bk's scope the shorter one is the longest
 query I
-SELECT regexp_extract(comment, 'fetched (\d+)', 1) FROM corp.secrets() WHERE name = 'bk_cached';
+SELECT compute_consumer_choose('az://other/full.bak', '3c0700');
 ----
-0
+corp.bk_shallow
+
+query I
+SELECT compute_consumer_choose('az://backups/full.bak', 'ffff');
+----
+NULL
+
+# a consumer expecting another operation than the reference names gets nothing (specs/050)
+statement error
+SELECT compute_consumer_expect('bk', 'abc'::BLOB, 'sign');
+----
+<REGEX>:.*NOT_COMPUTED.*computes private_key by unwrap, not sign.*
+
+query I
+SELECT compute_consumer_expect('bk', 'abc'::BLOB, 'unwrap');
+----
+K:cba
 
 # the kinds reach the consumer, no exception crosses
 statement error
@@ -115,7 +133,7 @@ SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'corp'), compute_consumer('bk',
 K:cba	L:cba
 
 query I
-SELECT compute_consumer_choose('3c0700');
+SELECT compute_consumer_choose('az://backups/full.bak', '3c0700');
 ----
 corp.bk,lab.bk
 
