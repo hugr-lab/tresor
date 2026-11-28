@@ -24,17 +24,17 @@ SELECT corp.mint('ctl', 'unwrap', 'reset:'::BLOB);
 
 # --- the secret as DuckDB holds it ------------------------------------------------------------------------------
 
-# the computed param is the marker, holding nothing; the rest of the material as before
+# the computed param holds the service's reference to its operation (specs/050); the rest of the material as before
 query II
 SELECT tresor_secret_param('bk', 'unwrap'), tresor_secret_param('bk', 'certificates');
 ----
-VARCHAR computed	VARCHAR[] [MIIC-ONE, MIIC-TWO]
+VARCHAR mint+unwrap://key/fake	VARCHAR[] [MIIC-ONE, MIIC-TWO]
 
-# a material declaring a param both computed and a value is refused
+# a generated param's reference in its place is a value like any other: nothing to mint
 statement error
-SELECT tresor_secret_param('bk_both', 'unwrap');
+SELECT corp.mint('bk_login', 'unwrap', 'abc'::BLOB);
 ----
-both a param and computed
+has no computed param unwrap
 
 # --- no public params (specs/050): a listing carries descriptors only -----------------------------------------------
 

@@ -240,7 +240,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 	}
 	auto param = StringUtil::Lower(request.param);
 	auto transaction = CatalogTransaction::GetSystemCatalogTransaction(context);
-	// the material's operations: from the cache, as a lookup reads it, else fetched
+	// the material's computed params (mint+<param>://): from the cache, as a lookup reads it, else fetched
 	auto declares = [&](bool fresh) -> int {
 		if (fresh) {
 			lock_guard<mutex> guard(lock);

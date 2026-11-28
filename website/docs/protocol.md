@@ -120,8 +120,8 @@ fixes only what a client sees.
 - `capabilities.variables` — whether the optional [variables](#variables) resources exist. Absent
   means `false`.
 - `capabilities.mint` — whether the service serves [computed parameters](#computed-parameters).
-  Absent means `false`: a client never calls the mint route, and refuses a material that declares
-  `operations`.
+  Absent means `false`: a client never calls the mint route, and refuses a material with a computed
+  parameter.
 
 ## Identity
 
@@ -164,7 +164,8 @@ create.
 
 **Values are the type's.** What a secret's params may hold is the business of the application that
 owns its type (the DuckDB extension that registers it). Neither a service nor a client checks a
-value by its content: a service stores what it is given.
+value by its content: a service stores what it is given. A service checks only the values of its
+own types (below).
 
 ### Descriptor
 
@@ -218,9 +219,10 @@ annotates and drops it as any other.
 }
 ```
 
-- `operations` — optional: the parameters of this secret that only the
-  [mint](#computed-parameters) serves (`["unwrap"]`), never in `params` nor in `redact_keys`. A key
-  in both `operations` and `params` makes the material invalid: a client refuses it.
+- A parameter that only the [mint](#computed-parameters) serves holds, in `params`, the service's
+  reference to the operation of its own name: `"unwrap": "mint+unwrap://…"` (a `VARCHAR`), served as
+  stored. The reference names what computes it and holds nothing secret; a generated parameter's
+  reference (`mint+login://…`) is the service's to resolve and never served so.
 
 Parameters are typed so a secret round-trips into DuckDB without loss: `{"type": "<DuckDB logical
 type>", "value": <JSON>}`; a bare string is shorthand for `VARCHAR`. Nested values (`MAP`, `STRUCT`,
@@ -264,7 +266,9 @@ downstream server, or a claim of their token:
 
 Some values need an **input** from the caller, not only their identity: SQL Server's backup key is
 an RSA private key, and what a reader needs is not the key but the unwrap of one blob the backup
-carries. A secret's material lists such parameters in `operations`; the key never leaves the service.
+carries. Such a parameter holds the service's reference to its operation, `mint+<param>://…`, and
+the key never leaves the service. A client keeps the reference as the parameter's value: a secret
+read back and written again keeps it.
 
 `POST /v1/secrets/{name}/mint`:
 
@@ -280,8 +284,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
   grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
-  cannot see is `404`, as every read; a `param` the secret does not declare in `operations` is
-  `404 not_found` too (a client never sends one: it knows the material's `operations`).
+  cannot see is `404`, as every read; a `param` whose value in the secret is not a reference
+  `mint+<param>://…` is `404 not_found` too (a client never sends one: it reads the material).
 - **One failure for the computation.** An input or context the operation cannot compute is
   `422 invalid_input` with one fixed detail, whatever the cause (for `unwrap`: malformed base64, a
   wrong size, an unknown thumbprint, a wrong key, bad padding (either), a result that is not a
@@ -302,9 +306,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 - **Audit** (the service's): the secret, the caller (under delegation both identities), the param,
   the input's SHA-256, the context and the outcome (`ok`, `invalid_input`, `rate_limited`,
   `denied`, `refused`). Never the input's content or the value.
-- **Writes.** How a service stores what computes a parameter is its own, not part of the protocol,
-  like a generated parameter's. A client shows an operation's parameter in the DuckDB secret as the
-  marker `computed`. A service stores what it is given and refuses nothing by value.
+- **Writes.** What the reference names, and how a service stores what computes it, is the
+  service's own, not part of the protocol, like a generated parameter's. A service stores what it is
+  given and refuses nothing by value.
 
 #### `unwrap`
 

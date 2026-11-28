@@ -80,7 +80,7 @@ ComputeRequest RequestOf(ClientContext &context, const string &name, const strin
 	unique_ptr<SecretEntry> entry;
 	auto &secret = Find(context, name, storage, entry);
 	auto unwrap = secret.secret_map.find(Identifier("unwrap"));
-	if (unwrap == secret.secret_map.end() || unwrap->second.ToString() != secret_compute::MARKER) {
+	if (unwrap == secret.secret_map.end() || !secret_compute::IsComputed("unwrap", unwrap->second.ToString())) {
 		throw InvalidInputException("compute_consumer: the secret '%s' has no computed unwrap", name);
 	}
 	ComputeRequest request;

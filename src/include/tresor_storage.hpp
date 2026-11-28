@@ -129,7 +129,7 @@ private:
 		int64_t valid_until = 0;
 		unique_ptr<const BaseSecret> secret;
 		bool typed = false;        // its type was registered when fetched: already of the type's class (specs/032)
-		vector<string> operations; // specs/048: the params only a mint serves
+		vector<string> operations; // specs/048, 050: the params only a mint serves (their values mint+<param>://)
 	};
 	//! A computed value the service let the caller reuse (specs/048: `cache_ttl`).
 	struct MintCached {

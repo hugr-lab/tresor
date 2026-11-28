@@ -941,14 +941,19 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			                            name, d.name);
 		}
 	}
-	// specs/048: a param only the service's mint serves is the marker in the secret - not redacted, holding nothing
+	// specs/050: a param only the service's mint serves holds the service's reference to its operation,
+	// `mint+<param>://...` (secret_compute::IsComputed) - kept as the value, so a secret written back keeps it
 	vector<string> declared;
-	auto listed_operations = yyjson_obj_get(root, "operations");
-	if (listed_operations && !yyjson_is_null(listed_operations)) {
-		if (!yyjson_is_arr(listed_operations)) {
-			throw InvalidInputException("tresor: the secret %s of %s came with operations that are not a list", d.name,
-			                            caller.session->Info().host);
+	for (auto &entry : secret->secret_map) {
+		auto &value = entry.second;
+		if (value.type().id() == LogicalTypeId::VARCHAR && !value.IsNull()) {
+			auto param = StringUtil::Lower(entry.first.GetIdentifierName());
+			if (secret_compute::IsComputed(param, StringValue::Get(value))) {
+				declared.push_back(param);
+			}
 		}
+	}
+	if (!declared.empty()) {
 		auto capabilities = caller.session->Info().capabilities;
 		auto mint = capabilities.find("mint");
 		if (mint == capabilities.end() || !mint->second) {
@@ -956,15 +961,6 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			    "tresor: the secret %s of %s declares computed params, but the service does not "
 			    "serve them (capabilities.mint)",
 			    d.name, caller.session->Info().host);
-		}
-		for (auto &operation : StrList(listed_operations)) {
-			auto lowered = StringUtil::Lower(operation);
-			if (secret->secret_map.find(Identifier(lowered)) != secret->secret_map.end()) {
-				throw InvalidInputException("tresor: the secret %s of %s declares %s both a param and computed", d.name,
-				                            caller.session->Info().host, operation);
-			}
-			secret->secret_map[Identifier(lowered)] = Value(secret_compute::MARKER);
-			declared.push_back(lowered);
 		}
 	}
 	for (auto &redact : StrList(yyjson_obj_get(root, "redact_keys"))) {

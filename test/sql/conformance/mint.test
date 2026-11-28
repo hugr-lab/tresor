@@ -54,11 +54,11 @@ CREATE SECRET conformance_login (TYPE tresor, SCOPE 'tresor:{TRESOR_CONFORMANCE_
 statement ok
 ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS svc (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE});
 
-# the material declares the operation: the secret holds the marker, never a key
+# the computed param holds the service's reference to its operation (specs/050), never a key
 query I
 SELECT tresor_secret_param('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap');
 ----
-VARCHAR computed
+<REGEX>:VARCHAR mint\+unwrap://.*
 
 # a descriptor carries no params (specs/050): a consumer chooses by scope and checks what it fetches
 query I

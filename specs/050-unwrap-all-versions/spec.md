@@ -27,6 +27,18 @@ served), a vault reference, or a KMS key.
 
 ## Design
 
+### No `operations`, no marker: the reference is the sign
+
+The owner decided (2026-11-28) that a computed param keeps the service's reference as its value:
+`unwrap = 'mint+unwrap://key/<name>'` (or `ref+…`, `azkv/…`). The operation's name is the param's name, so the
+sign is `mint+<param>://`, not any `mint+`: generated params (`mint+login://…`) are the service's to resolve and
+never reach a client.
+- **The protocol:** material's `operations` goes, and so does the case "both a param and computed".
+- **The contract:** duckdb-ext-common's `secret_compute.hpp` replaces `MARKER = "computed"` with
+  `IsComputed(param, value)`. v0.17.0 was never released, so its tag moves; the stamp stays at version 1.
+- **The client:** tresor keeps the value as served; a secret written back keeps its reference.
+- **The consumer:** mssql checks `IsComputed("unwrap", value)`.
+
 ### The flow, agreed with the owner (2026-11-28)
 
 One reading order serves both modes:
@@ -37,14 +49,15 @@ One reading order serves both modes:
 3. mssql takes the `mssql_backup_key` secrets of the longest scope that matches the path, and only those: a
    shorter scope's are never fetched, as in DuckDB's own lookup (087 D3). It fetches each by name and takes the one
    whose certificates hold the thumbprint. A file that none of them holds is refused. The fetched secret is one of three kinds:
-   - **`unwrap = 'computed'`** (mode A): steps 4-6;
+   - **`unwrap = 'mint+unwrap://…'`** (mode A): steps 4-6;
    - **no marker, with `private_key`** (mode B): mssql unwraps locally (OAEP, then v1.5 with implicit rejection),
      having checked that the key is the certificate's. A `ref+` in the service is resolved when the material is
      served, so tresor and mssql see the key either way;
    - **neither**: refused, naming the secret.
 4. mssql asks `secret_compute` for the secret's storage, the secret, `unwrap`, the wrapped key and
    `context.thumbprint`. tresor:
-   - checks that a statement is running, the param is in `operations`, `capabilities.mint` and the input's size;
+   - checks that a statement is running, the param holds `mint+unwrap://`, `capabilities.mint` and the input's
+     size;
    - checks its cache;
    - sends `POST /v1/secrets/{name}/mint` as the caller (under a duckdb-acl session, the server with the user's
      grants).
@@ -132,8 +145,9 @@ secret:
       Otherwise anyone allowed to create a secret could compute with a key they cannot manage. This is a check of
       permissions, not of a value.
     - A certificate that matches none of the `keys` is not refused at write: such an unwrap is `422`, as any. The
-      owner's rule is that the application owning a type decides what its params hold; neither a service nor
-      tresor checks a value by its content.
+      owner's rule: a service checks the values of its own types only (`tresor_service_login`, `tresor_unwrap_key`:
+      `keys` parsed, RSA, 1024-4096 bits). Every other type's values are the business of the extension that owns
+      it, and neither a service nor tresor checks them by content.
 - **`mint+unwrap://ref+<source>`** (tresor-server): the private key read straight from a vault reference (Key Vault
   secret, OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`. It is read at each mint and never
   stored.
