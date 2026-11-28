@@ -25,6 +25,10 @@ a sqllogictest can only steer the fake through what it attaches:
                comment counts exchanges, grants, revocations and live grants) and delegation grants - under a
                grant the node's own rights apply, for the grant's user; writes under a grant are refused
     shifty     like acting, but its discovery names another audience ("payroll-api") than the node's token has
+    mint       computed params (specs/048): its own secrets (MINT_SECRETS) with an `unwrap` operation computed as a
+               known function of the input (no crypto: the client only carries bytes), public params, cache_ttl, and
+               every answer of the mint route on demand; mint2 is a second service of the same secrets, computing
+               another function; nomint serves the same secrets without capabilities.mint
     consumers  its own secrets (consumer_secrets, specs/033), for the extensions that consume them: an s3 secret for
                the fake's S3 (/cbucket, which checks the SigV4 signature), http secrets for /chttp and /chttp-dyn
                (which answer what reached them), postgres logins, iceberg secrets for the fake REST catalog (/cice)
@@ -75,7 +79,7 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wa
 STATIC_TOKENS = {"static-token": {"subject": "client:static", "roles": [], "create": False}}
 SVID_USES = {}  # specs/047: a JWT-SVID taken as the bearer -> how often whoami took it
 REALMS = {"", "multi", "wrong", "expiring", "revoking", "noflows", "broken", "nolist", "acting", "shifty", "picky",
-          "second", "auth0", "novars", "consumers"}
+          "second", "auth0", "novars", "consumers", "mint", "mint2", "nomint"}
 ISSUERS = {"idp", "idp2", "idp-revoking"}
 FIRST_USES = 2  # expiring/revoking: how many whoami calls a token as first issued survives
 
@@ -186,6 +190,42 @@ SECRETS = {
     },
 }
 FETCHED = {}  # secret name -> material fetches
+
+# --- computed params (specs/048) ----------------------------------------------------------------------------
+MINT_REALMS = {"mint", "mint2", "nomint"}
+CERTS = {"type": "VARCHAR[]", "value": ["MIIC-ONE", "MIIC-TWO"]}
+THUMBS = {"type": "VARCHAR[]", "value": ["9A1F00", "3C0700"]}
+MINT_SECRETS = {
+    # the backup key: unwrap computed, its certificates public
+    "bk": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
+           "params": {"certificates": CERTS, "thumbprints": THUMBS},
+           # a misconfigured service that shows a password: the client drops it
+           "public": {"certificates": CERTS, "thumbprints": THUMBS, "password": "shown-by-mistake"}},
+    # the same, and the service lets a client reuse a value for 60 s
+    "bk_cached": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
+                  "params": {"certificates": CERTS}, "public": {"certificates": CERTS}, "cache_ttl": 60},
+    # an administrator's view: public shown by the service, but no use - the client drops it
+    "bk_admin": {"type": "mssql_backup_key", "scope": [], "permissions": ["annotate"], "operations": ["unwrap"],
+                 "params": {"certificates": CERTS}, "public": {"certificates": CERTS}},
+    # a material that declares a param both computed and a value: refused
+    "bk_both": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
+                "params": {"unwrap": "a-value"}},
+    # a plain secret: nothing computed
+    "plain": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"certificates": CERTS}},
+    # the mint's answers on demand: the input names one (below)
+    "bk_answers": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
+                   "params": {}},
+    # the test's controls, through a mint: revoke:<name>, grant:<name>, bump:<name> (its version)
+    "ctl": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"], "params": {}},
+}
+MINTS = {}        # secret name -> mint requests
+MINT_STATE = {}   # secret name -> {"revoked": bool, "version": n}
+ANSWERS = {  # bk_answers: an input that names an answer gets it
+    b"401": (401, "unauthenticated"), b"403": (403, "no_verb"), b"403-actor": (403, "actor_not_allowed"),
+    b"403-mint": (403, "mint_refused"), b"404": (404, "not_found"), b"422": (422, "invalid_input"),
+    b"429": (429, "rate_limited"), b"500": (500, "service_error"), b"503": (503, "service_unavailable"),
+    b"418": (418, "teapot"),
+}
 
 # --- the consumers' realm (specs/033) ---------------------------------------------------------------------
 # what the consumers' endpoints saw (GET /_consumers): the extensions' requests, never tresor's
@@ -808,7 +848,8 @@ class Handler(BaseHTTPRequestHandler):
                 "issuers": issuers,
                 # delegation is offered everywhere but the expiring realm (specs/007: the client checks it)
                 "capabilities": {"write": True, "annotate": True, "dynamic": True,
-                                 "delegation": realm != "expiring", "variables": realm != "novars"},
+                                 "delegation": realm != "expiring", "variables": realm != "novars",
+                                 "mint": realm in ("mint", "mint2")},
             })
             return
         if realm in ACTING_REALMS and rest.startswith("/v1/"):
@@ -841,6 +882,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if realm == "consumers" and rest.startswith("/v1/secrets"):
             self.consumers_get(rest)
+            return
+        if realm in MINT_REALMS and rest.startswith("/v1/secrets"):
+            self.mint_get(realm, rest)
             return
         if rest == "/v1/secrets" or rest.startswith("/v1/secrets/"):
             auth = self.headers.get("Authorization", "")
@@ -899,6 +943,110 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, body)
             return
         self.send(404, {"type": "not_found"})
+
+    # --- computed params (specs/048) -------------------------------------------------------------------
+    def mint_descriptor(self, name, sec):
+        with LOCK:
+            state = MINT_STATE.get(name, {})
+            mints = MINTS.get(name, 0)
+        d = dict(descriptor(name, sec), comment="fetched %d mints %d" % (FETCHED.get(name, 0), mints),
+                 version=str(7 + state.get("version", 0)))
+        if state.get("revoked"):
+            d["permissions"] = []
+        if "public" in sec:
+            d["public"] = sec["public"]
+        return d
+
+    def mint_get(self, realm, rest):
+        if self.bearer_identity() is None:
+            self.problem(401, "unauthenticated", "token missing, invalid or expired")
+            return
+        if rest == "/v1/secrets":
+            self.send(200, [self.mint_descriptor(n, s) for n, s in MINT_SECRETS.items()])
+            return
+        name = urllib.parse.unquote(rest[len("/v1/secrets/"):])
+        sec = MINT_SECRETS.get(name)
+        if sec is None:
+            self.problem(404, "not_found", "no secret %s" % name)
+            return
+        d = self.mint_descriptor(name, sec)
+        if "use" not in d["permissions"]:
+            self.problem(403, "no_verb", "the caller's roles do not hold use")
+            return
+        with LOCK:
+            FETCHED[name] = FETCHED.get(name, 0) + 1
+        body = dict(d, params=dict(sec["params"]), redact_keys=[], expires_at=None)
+        if sec.get("operations"):
+            body["operations"] = sec["operations"]
+        self.send(200, body)
+
+    def mint_post(self, realm, rest):
+        length = int(self.headers.get("Content-Length") or 0)
+        request = json.loads(self.rfile.read(length) or b"{}")
+        if self.bearer_identity() is None:
+            self.problem(401, "unauthenticated", "token missing, invalid or expired")
+            return
+        name = urllib.parse.unquote(rest[len("/v1/secrets/"):-len("/mint")])
+        sec = MINT_SECRETS.get(name)
+        if sec is None or realm == "nomint":
+            self.problem(404, "not_found", "no secret %s" % name)
+            return
+        with LOCK:
+            MINTS[name] = MINTS.get(name, 0) + 1
+            revoked = MINT_STATE.get(name, {}).get("revoked")
+        if revoked or "use" not in sec["permissions"]:
+            self.problem(403, "no_verb", "the caller's roles do not hold use")
+            return
+        if request.get("param") not in sec.get("operations", []):
+            self.problem(404, "not_found", "no such operation")
+            return
+        try:
+            data = base64.b64decode(request.get("input", ""), validate=True)
+        except Exception:
+            self.problem(422, "invalid_input", "the input does not compute")
+            return
+        context = request.get("context") or {}
+        if name == "ctl":
+            verb, _, target = data.decode().partition(":")
+            with LOCK:
+                state = MINT_STATE.setdefault(target, {})
+                if verb == "revoke":
+                    state["revoked"] = True
+                elif verb == "grant":
+                    state["revoked"] = False
+                elif verb == "bump":
+                    state["version"] = state.get("version", 0) + 1
+                elif verb == "reset":
+                    MINTS.clear()
+                    MINT_STATE.clear()
+                    FETCHED.clear()
+            self.send(200, {"value": base64.b64encode(b"ok").decode()})
+            return
+        if name == "bk_answers":
+            if data in ANSWERS:
+                status, kind = ANSWERS[data]
+                self.problem(status, kind, "answered %s on demand" % kind)
+                return
+            if data == b"not-base64":
+                self.send(200, {"value": "%%%"})
+                return
+            if data == b"empty":
+                self.send(200, {"value": ""})
+                return
+            if data == b"huge":
+                self.send(200, {"value": base64.b64encode(b"x" * 513).decode()})
+                return
+        if data.startswith(b"bad") or (context.get("thumbprint") and context["thumbprint"].upper() not in
+                                       THUMBS["value"]):
+            self.problem(422, "invalid_input", "the input does not compute")
+            return
+        value = (b"L:" if realm == "mint2" else b"K:") + data[::-1]
+        if context.get("thumbprint"):
+            value += b"|" + context["thumbprint"].encode()
+        answer = {"value": base64.b64encode(value).decode()}
+        if sec.get("cache_ttl"):
+            answer["cache_ttl"] = sec["cache_ttl"]
+        self.send(200, answer)
 
     # --- the consumers realm (specs/033): its own secrets, read only ------------------------------------
     def consumers_get(self, rest):
@@ -1291,6 +1439,9 @@ class Handler(BaseHTTPRequestHandler):
             self.consumer("POST")
             return
         realm, rest = self.split(url.path)
+        if realm in MINT_REALMS and rest.startswith("/v1/secrets/") and rest.endswith("/mint"):
+            self.mint_post(realm, rest)
+            return
         if realm in ACTING_REALMS and rest == "/v1/delegations":
             self.acting_post_grant()
             return

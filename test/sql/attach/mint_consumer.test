@@ -1,0 +1,147 @@
+# name: test/sql/attach/mint_consumer.test
+# description: computed params through secret_compute (specs/048) - a consumer that knows nothing of tresor, in its own image
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require-env TRESOR_TEST_HTTPFS
+
+require httpfs
+
+# the consumer first: it creates the registry tresor then provides into
+statement ok
+LOAD '__BUILD_DIRECTORY__/extension/compute_consumer/compute_consumer.duckdb_extension';
+
+statement ok
+LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET etl_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint' AS corp (INSECURE_HTTP true);
+
+statement ok
+SELECT corp.mint('ctl', 'unwrap', 'reset:'::BLOB);
+
+# found through the secret manager, computed by the storage it came from
+query I
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, NULL);
+----
+K:cba
+
+query I
+SELECT compute_consumer('bk', 'abc'::BLOB, '9A1F00', NULL);
+----
+K:cba|9A1F00
+
+# chosen by its public thumbprints, without material
+query I
+SELECT compute_consumer_choose('3c0700');
+----
+corp.bk
+
+query I
+SELECT regexp_extract(comment, 'fetched (\d+)', 1) FROM corp.secrets() WHERE name = 'bk_cached';
+----
+0
+
+# the kinds reach the consumer, no exception crosses
+statement error
+SELECT compute_consumer('bk', 'bad-input'::BLOB, NULL, NULL);
+----
+INVALID_INPUT
+
+statement error
+SELECT compute_consumer('bk_answers', '503'::BLOB, NULL, NULL);
+----
+UNAVAILABLE
+
+statement error
+SELECT compute_consumer('bk_answers', '403'::BLOB, NULL, NULL);
+----
+DENIED
+
+statement error
+SELECT compute_consumer('bk_answers', '500'::BLOB, NULL, NULL);
+----
+FAILED
+
+# a param not marked computed: the consumer never asks
+statement error
+SELECT compute_consumer('plain', 'abc'::BLOB, NULL, NULL);
+----
+has no computed unwrap
+
+# several threads at once with the statement's context (a striped backup)
+query I
+SELECT compute_consumer_parallel('bk', 'abc'::BLOB, 8);
+----
+8
+
+# no statement running: refused (between statements the caller would be the node)
+statement ok
+SELECT compute_consumer_after('bk', 'abc'::BLOB);
+
+query I
+SELECT compute_consumer_last();
+----
+DENIED
+
+# ... and between the statements of a transaction too
+statement ok
+BEGIN;
+
+statement ok
+SELECT compute_consumer_after('bk', 'abc'::BLOB);
+
+query I
+SELECT compute_consumer_last();
+----
+DENIED
+
+statement ok
+COMMIT;
+
+# --- two services: each secret computed by its own ----------------------------------------------------------------
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint2' AS lab (INSECURE_HTTP true);
+
+query II
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'corp'), compute_consumer('bk', 'abc'::BLOB, NULL, 'lab');
+----
+K:cba	L:cba
+
+query I
+SELECT compute_consumer_choose('3c0700');
+----
+corp.bk,lab.bk
+
+# a DETACHed one is refused while the other serves (the secret manager no longer finds it there)
+statement ok
+DETACH lab;
+
+statement error
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'lab');
+----
+
+query I
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'corp');
+----
+K:cba
+
+# re-attached under the same name: provided once, served again
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint2' AS lab (INSECURE_HTTP true);
+
+query I
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'lab');
+----
+L:cba
+
+# a storage no one provides for
+statement error
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'memory');
+----
