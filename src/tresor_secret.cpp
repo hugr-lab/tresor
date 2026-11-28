@@ -246,7 +246,17 @@ unique_ptr<BaseSecret> CreateUnwrapKey(ClientContext &context, CreateSecretInput
 		throw InvalidInputException("tresor_unwrap_key: KEYS is required: the PEM private key, or several one after "
 		                            "another");
 	}
-	auto &text = StringValue::Get(keys->second);
+	auto text = StringValue::Get(keys->second);
+	// leading whitespace or a byte order mark, as a heredoc or a file gives it
+	auto start = text.find_first_not_of(" \t\r\n");
+	if (StringUtil::StartsWith(text, "\xEF\xBB\xBF")) {
+		start = text.find_first_not_of(" \t\r\n", 3);
+	}
+	text = start == string::npos ? string() : text.substr(start);
+	if (text.empty()) {
+		throw InvalidInputException("tresor_unwrap_key: KEYS is required: the PEM private key, or several one after "
+		                            "another");
+	}
 	auto base64 = [](char c) {
 		return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
 	};

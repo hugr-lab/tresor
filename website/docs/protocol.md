@@ -225,7 +225,9 @@ annotates and drops it as any other.
   reference to the operation that computes it, instead of its value: a backup key's
   `"private_key": "mint+unwrap://…"` (a `VARCHAR`), served as stored. The reference names what
   computes it and holds nothing secret; a generated parameter's reference (`mint+login://…`) is the
-  service's to resolve and never served so.
+  service's to resolve and never served so. The form is reserved: a `VARCHAR` a service serves that
+  begins `mint+<operation>://` (an operation is lower case: `[a-z0-9_-]+`) is a computed parameter of
+  an operation it serves, never a literal; a client treats it so.
 
 Parameters are typed so a secret round-trips into DuckDB without loss: `{"type": "<DuckDB logical
 type>", "value": <JSON>}`; a bare string is shorthand for `VARCHAR`. Nested values (`MAP`, `STRUCT`,
@@ -288,8 +290,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
   grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
-  cannot see is `404`, as every read; an `operation` the param does not name (operations compare in
-  lower case), and a `param` whose value in the secret is not the reference
+  cannot see is `404`, as every read; an `operation` the param does not name (an operation is lower
+  case; another spelling is another operation), and a `param` whose value in the secret is not the reference
   `mint+<operation>://…` to the request's `operation` is `404 not_found` too (a client never sends
   one: it reads the material, and sends the operation the value names).
 - **One failure for the computation.** An input or context the operation cannot compute is
@@ -310,8 +312,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `Retry-After`, the caller made too many (this route only); `503 service_unavailable`, what
   computes it is unreachable now; `500 service_error`, it will not work until an operator acts.
 - **Audit** (the service's): the secret, the caller (under delegation both identities), the param,
-  the input's SHA-256, the context and the outcome (`ok`, `invalid_input`, `rate_limited`,
-  `denied`, `refused`). Never the input's content or the value.
+  the operation, the input's SHA-256, the context and the outcome (`ok`, `invalid_input`,
+  `rate_limited`, `denied`, `refused`, `not_found`, `error`). Never the input's content or the value.
 - **Writes.** What the reference names, and how a service stores what computes it, is the
   service's own, not part of the protocol, like a generated parameter's. A service stores what it is
   given and refuses nothing by value, beyond its own syntax: a reference it cannot parse, an
@@ -364,7 +366,7 @@ secret it reads, whatever the secret's type:
 
 Where the private keys live is the service's own, as for every operation. The reference server
 and tresor-server share one form, which the conformance suite seeds: a secret of the service's own
-type **`tresor_unwrap_key`** holding `keys` (one PEM, or a list; PEM or base64 PKCS#8 / PKCS#1),
+type **`tresor_unwrap_key`** holding `keys` (one text of one or more PEM blocks, or a list; PEM or base64 PKCS#8 / PKCS#1),
 redacted, referenced as `mint+unwrap://key/<name>`. A write that references a key secret is refused
 unless the writer holds `update` on it (`422 invalid_secret`). A certificate that matches none of its keys
 is not refused at write: such an unwrap is `invalid_input`, as any.

@@ -325,6 +325,20 @@ CREATE PERSISTENT SECRET uk_struct IN corp (TYPE tresor_unwrap_key, KEYS {'k': '
 ----
 KEYS is the PEM text itself - several keys one after another in one string, not a list
 
+# leading whitespace (a heredoc's, a file's) is not the key
+statement ok
+CREATE PERSISTENT SECRET uk_ws IN corp (TYPE tresor_unwrap_key, KEYS '
+  -----BEGIN PRIVATE KEY-----ws');
+
+statement ok
+DROP PERSISTENT SECRET uk_ws FROM corp;
+
+statement error
+CREATE PERSISTENT SECRET uk_blank IN corp (TYPE tresor_unwrap_key, KEYS '
+  ');
+----
+KEYS is required
+
 statement ok
 CREATE PERSISTENT SECRET uk IN corp (TYPE tresor_unwrap_key, KEYS '-----BEGIN PRIVATE KEY-----one
 -----BEGIN PRIVATE KEY-----two');

@@ -186,7 +186,6 @@ string Encode(const string &segment) {
 	return out;
 }
 
-//! Keys redacted whatever the service says: a conservative net under a service that forgets to.
 //! The operation a param's value names, `mint+<operation>://...` (specs/050), or empty: the reference to what
 //! computes it, which a consumer checks with secret_compute::IsComputed(value, operation).
 string OperationOf(const string &value) {
@@ -204,9 +203,10 @@ string OperationOf(const string &value) {
 			return string();
 		}
 	}
-	return secret_compute::IsComputed(value, operation) ? operation : string();
+	return operation;
 }
 
+//! Keys redacted whatever the service says: a conservative net under a service that forgets to.
 const vector<string> &AlwaysRedacted() {
 	static const vector<string> keys {"secret",      "password",         "token",        "session_token",
 	                                  "private_key", "client_secret",    "bearer_token", "access_token",
@@ -985,12 +985,7 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		}
 	}
 	for (auto &redact : StrList(yyjson_obj_get(root, "redact_keys"))) {
-		auto lowered = StringUtil::Lower(redact);
-		if (std::find_if(declared.begin(), declared.end(), [&](const std::pair<string, string> &computed) {
-			    return computed.first == lowered;
-		    }) == declared.end()) {
-			secret->redact_keys.insert(Identifier(lowered));
-		}
+		secret->redact_keys.insert(Identifier(StringUtil::Lower(redact))); // a computed one too: shown, never used
 	}
 	for (auto &redact : AlwaysRedacted()) {
 		if (secret->secret_map.find(Identifier(redact)) != secret->secret_map.end()) {

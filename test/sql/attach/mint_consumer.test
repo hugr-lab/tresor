@@ -54,6 +54,17 @@ SELECT compute_consumer_choose('az://backups/full.bak', 'ffff');
 ----
 NULL
 
+# a consumer expecting another operation than the reference names gets nothing (specs/050)
+statement error
+SELECT compute_consumer_expect('bk', 'abc'::BLOB, 'sign');
+----
+<REGEX>:.*NOT_COMPUTED.*computes private_key by unwrap, not sign.*
+
+query I
+SELECT compute_consumer_expect('bk', 'abc'::BLOB, 'unwrap');
+----
+K:cba
+
 # the kinds reach the consumer, no exception crosses
 statement error
 SELECT compute_consumer('bk', 'bad-input'::BLOB, NULL, NULL);

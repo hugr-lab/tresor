@@ -240,7 +240,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 	}
 	auto param = StringUtil::Lower(request.param);
 	auto transaction = CatalogTransaction::GetSystemCatalogTransaction(context);
-	// the material's computed params (mint+<param>://): from the cache, as a lookup reads it, else fetched
+	// the material's computed params (mint+<operation>://): from the cache, as a lookup reads it, else fetched
 	string operation; // the one the param's value names (specs/050): sent, and checked by the service
 	auto declares = [&](bool fresh) -> int {
 		if (fresh) {
@@ -279,11 +279,17 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		return Fail(error, ComputeErrorKind::NOT_COMPUTED,
 		            "tresor: the secret " + d.name + " of " + host + " has no computed param " + param);
 	}
+	// the consumer's expected operation (specs/050): a reference that names another computes nothing
+	if (!request.operation.empty() && request.operation != operation) {
+		return Fail(error, ComputeErrorKind::NOT_COMPUTED,
+		            "tresor: the secret " + d.name + " of " + host + " computes " + param + " by " + operation +
+		                ", not " + request.operation);
+	}
 
 	// the cache, only where the service allowed it (cache_ttl): this caller's view, never another's
 	auto digest = Sha256Hex(request.input);
 	std::map<string, string> context_sorted(request.context.begin(), request.context.end());
-	// every part length-prefixed: no two (secret, version, param, input, context) share a key
+	// every part length-prefixed: no two (secret, version, param, operation, input, context) share a key
 	auto part = [](const string &text) {
 		return std::to_string(text.size()) + ":" + text;
 	};

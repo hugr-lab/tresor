@@ -88,6 +88,7 @@ ComputeRequest RequestOf(ClientContext &context, const string &name, const strin
 	request.storage = entry->storage_mode;
 	request.secret = secret.GetName().GetIdentifierName();
 	request.param = "private_key";
+	request.operation = "unwrap";
 	request.input = input;
 	if (!thumbprint.empty()) {
 		request.context["thumbprint"] = thumbprint;
@@ -115,6 +116,20 @@ void ComputeFun(DataChunk &args, ExpressionState &state, Vector &result) {
 		}
 		result.SetValue(row, Value::BLOB(value.Data(), value.Size()));
 	}
+}
+
+//! The same request, expecting another operation than the secret's reference names (specs/050): NOT_COMPUTED.
+void ExpectFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = state.GetContext();
+	auto request = RequestOf(context, Text(args.data[0].GetValue(0)), string(),
+	                         StringValue::Get(args.data[1].GetValue(0)), string());
+	request.operation = Text(args.data[2].GetValue(0));
+	ComputedValue value;
+	ComputeError error;
+	if (!Registry(context)->Compute(context, request, value, error)) {
+		Throw(error);
+	}
+	result.Reference(Value::BLOB(value.Data(), value.Size()), count_t(args.size()));
 }
 
 //! Several threads computing at once with the statement's context, as a striped backup's readers do: how many got
@@ -272,6 +287,7 @@ void ComputeConsumerExtension::Load(ExtensionLoader &loader) {
 	auto text = LogicalType::VARCHAR;
 	auto blob = LogicalType::BLOB;
 	Register(loader, "compute_consumer", {text, blob, text, text}, blob, ComputeFun);
+	Register(loader, "compute_consumer_expect", {text, blob, text}, blob, ExpectFun);
 	Register(loader, "compute_consumer_parallel", {text, blob, LogicalType::INTEGER}, LogicalType::BIGINT, ParallelFun);
 	Register(loader, "compute_consumer_choose", {text, text}, text, ChooseFun);
 	Register(loader, "compute_consumer_after", {text, blob}, LogicalType::BOOLEAN, AfterFun);
