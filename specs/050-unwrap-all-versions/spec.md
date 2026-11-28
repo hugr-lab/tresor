@@ -47,14 +47,35 @@ type, not the service's.
   44 bytes: SQL Server's PLAINTEXTKEYBLOB is always 44 bytes (the 12-byte header, the key and zeros). Use Go's
   `rsa.DecryptPKCS1v15SessionKey` with a random 44-byte decoy, or OpenSSL 3.2+ implicit rejection. The header check
   then fails the same way. It is one `422 invalid_input`, under the same rate limit and audit.
-- **Where v1.5 is allowed.** Only where the service performs the RSA operation itself, i.e. a key it holds (sealed).
+- **Where v1.5 is allowed.** Only where the service performs the RSA operation itself, i.e. with a private key it
+  reads (*Where the key lives*).
   A key management service that reveals a padding failure (by its answer or its time) serves OAEP only. Today that
   is every KMS: AWS and GCP decrypt OAEP only, Key Vault's RSA1_5 and Transit are not used. If SQL Server
   Connector's wrap proves to be v1.5, the owner decides on v1.5 through Key Vault again, with that measurement.
-- **Key sizes**: 1024-4096 bits (a modulus of 128-512 bytes, as 048). A 1024-bit key can only be sealed, because
-  Key Vault and AWS KMS hold no RSA under 2048. A service refuses a key outside 1024-4096 bits where it takes the key in (an import or a write), by
+- **Key sizes**: 1024-4096 bits (a modulus of 128-512 bytes, as 048). A 1024-bit key can only be one the service reads, not a
+  KMS key, because Key Vault and AWS KMS hold no RSA under 2048. A service refuses a key outside 1024-4096 bits where it takes the key in (an import or a write), by
   name. An input
   whose size is not the key's modulus is `422`.
+
+### Where the key lives
+
+How a service stores what computes a parameter stays its own (048). Both servers now use one form, and the
+conformance suite seeds it. The service is a universal store, so there is no key type or admin command of its own:
+- **`mint+unwrap://secret/<name>#<param>`**: the private keys are in another secret of the service, in that
+  param, PEM or PKCS#8. The param may be a list, for a secret that lists several certificates. The secret is written
+  with an ordinary `PUT` by an administrator. Its param is redacted, and it carries no grants, so nobody reads it as
+  material. The service reads it itself for the mint, and the caller needs `use` only on the secret it mints from.
+  A write that references `secret/<name>` MUST be refused unless the writer holds `update` on that secret. Otherwise
+  anyone allowed to create a secret could compute with a key they cannot manage.
+- **`mint+unwrap://ref+<source>`** (tresor-server): the private key behind a vault reference (Key Vault secret,
+  OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`, read at each mint and never stored.
+- **`mint+unwrap://azkv/<vault>/<key>`** (tresor-server): a KMS key, decrypted in the KMS. OAEP only.
+
+In the first two the service performs the RSA operation (OAEP, then v1.5). The words "a key sealed in the service as
+a record of its own type … imported by tresor-server's own admin command" leave 048. The reference server drops
+`unwrap_keys` and `mint+unwrap://key/<name>` and takes `secret/<name>#<param>`. `test_keycloak.sh` seeds the key
+secret first (`conformance_backup_keys`, param `keys`, the PEMs of `test/data/mint`), and then the backup secrets
+that reference it. `TRESOR_CONFORMANCE_MINT_REF` defaults to `mint+unwrap://secret/conformance_backup_keys#keys`.
 
 ### EKM (`ASYMMETRIC KEY` in Azure Key Vault)
 
@@ -96,7 +117,7 @@ reaches the DuckDB process's memory.
 
 - One failure for the computation, as in 048. v1.5 adds a Bleichenbacher-style oracle risk: a padding oracle would
   give a private-key operation on chosen input. Implicit rejection, the uniform `422`, the rate limit and the `use`
-  grant together close it for sealed keys. KMS keys stay OAEP only until a measurement says otherwise.
+  grant together close it for keys the service reads. KMS keys stay OAEP only until a measurement says otherwise.
 - A 1024-bit key is accepted because refusing it protects nothing: the backup is already wrapped by it. The audit
   row carries the key size, so an operator sees such keys.
 
@@ -121,7 +142,8 @@ reaches the DuckDB process's memory.
     families and by a history read's files, and keyed by storage, secret, thumbprint and blob;
   - negatives: revoked `use` in a live session, an unknown certificate, `429`, a wrong-size input, a key that does
     not match its certificate (B);
-  - against tresor-server (sealed keys, plus a temporary Azure stand for Key Vault), and the same run against the
+  - against tresor-server (keys in another secret and behind a vault reference, plus a temporary Azure stand for
+    Key Vault), and the same run against the
     reference server.
 
 ## Open
