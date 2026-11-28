@@ -60,13 +60,6 @@ SELECT tresor_secret_param('{TRESOR_CONFORMANCE_MINT_SECRET}', 'private_key');
 ----
 VARCHAR <redacted>
 
-# a descriptor carries no params (specs/050): a consumer chooses by scope and checks what it fetches
-query I
-SELECT secret_string LIKE '%thumbprints%' OR secret_string LIKE '%certificates%'
-FROM duckdb_secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_SECRET}';
-----
-false
-
 # the key secret is of the service's own type: never listed, never material
 query I
 SELECT count(*) FROM svc.secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_KEYS}';

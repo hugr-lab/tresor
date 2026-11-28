@@ -345,7 +345,7 @@ secret it reads, whatever the secret's type:
   - with **implicit rejection**: a padding failure yields a pseudorandom value that fails the
     value's check like any wrong blob (for 44 bytes, Go's `rsa.DecryptPKCS1v15SessionKey` with a
     fresh random decoy; OpenSSL 3.2+'s implicit rejection);
-  - at a **uniform cost**: every answer other than `200` costs both paddings for every key the
+  - at a **uniform cost**: every `invalid_input` to a well-formed request costs both paddings for every key the
     service tries, so neither the answer nor its time tells at which step or with which key it
     failed.
 

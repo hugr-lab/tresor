@@ -1,0 +1,5 @@
+# test vectors and keys: binary, never line-ending converted
+*.bin binary
+*.cer binary
+*.pfx binary
+*.pvk binary
