@@ -109,8 +109,10 @@ function(tresor_check_shared_headers)
     if(NOT DEFINED ACL_ROOT OR NOT EXISTS "${ACL_ROOT}/duckdb-ext-common")
         return()
     endif()
-    file(GLOB shared RELATIVE "${TRESOR_ROOT}/duckdb-ext-common" "${TRESOR_ROOT}/duckdb-ext-common/oidc/include/*"
-         "${TRESOR_ROOT}/duckdb-ext-common/contracts/*")
+    # files only: contracts/ holds a test/ directory (ext-common v0.17.0), and CMake hashes a directory as an empty
+    # file on macOS but fails to read it on Linux
+    file(GLOB shared LIST_DIRECTORIES false RELATIVE "${TRESOR_ROOT}/duckdb-ext-common"
+         "${TRESOR_ROOT}/duckdb-ext-common/oidc/include/*" "${TRESOR_ROOT}/duckdb-ext-common/contracts/*")
     foreach(header ${shared})
         if(EXISTS "${ACL_ROOT}/duckdb-ext-common/${header}")
             file(SHA256 "${TRESOR_ROOT}/duckdb-ext-common/${header}" ours)
