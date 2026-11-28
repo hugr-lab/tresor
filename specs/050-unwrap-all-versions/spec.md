@@ -108,7 +108,11 @@ In the first two, the service performs the RSA operation (OAEP, then v1.5). The 
 own admin command" leave 048.
 
 The protocol gains one rule: a service MAY keep types of its own that it never lists, never serves as material,
-and refuses grants on. `tresor_unwrap_key` is one of them.
+and refuses grants on. `tresor_unwrap_key` and tresor-server's `tresor_service_login` are examples.
+
+`KEYS` may be one PEM as a `VARCHAR` or a list. The docs of both projects say that `CREATE SECRET … KEYS [...]` passes
+the PEM through the administrator's DuckDB. Where that is unwanted, `keys` holds a `ref+` reference (the key stays in
+the vault), or the key is written in tresor-server's console.
 
 The reference server drops `unwrap_keys` (its configuration's PEM files) and takes `tresor_unwrap_key` secrets
 through `PUT`, as tresor-server does. `test_keycloak.sh` seeds `conformance_backup_keys` first:
