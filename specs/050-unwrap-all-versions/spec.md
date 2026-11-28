@@ -6,7 +6,8 @@
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
   SQL Server 2017 to 2025 through tresor. The service is a universal secrets server: it only stores secrets and gives
   access to them, and knows nothing of secret types.
-- **Amends**: specs/048 (`unwrap`, public params, where the key lives). **Spans**: tresor-server (the service: v1.5,
+- **Amends**: specs/048 (`unwrap`, public params, where the key lives). **tresor**: the DuckDB type
+  `tresor_unwrap_key`. **Spans**: tresor-server (the service: v1.5,
   1024, key references, KMS keys), mssql-extension spec 087 (the consumer: EKM's backup header, fixtures)
 
 ## Summary
@@ -20,8 +21,8 @@ serve every version:
   The service unwraps it in Key Vault, so the key never leaves it.
 
 It also takes secret types out of the protocol and the services. An operation and its parameters define what a
-service does; the secret's type is the client's business. Public params are declared per secret, and the private
-key is an ordinary secret or a reference, never a record of the service's own kind.
+service does; the secret's type is the client's business. Public params are declared per secret. The private key
+is a secret of the service's own type `tresor_unwrap_key` (never served), a vault reference, or a KMS key.
 
 ## Design
 
@@ -80,26 +81,40 @@ reference server also stops treating `mssql_backup_key` specially:
 
 ### Where the key lives
 
-How a service stores what computes a parameter stays its own (048), but both servers now use one form, and the
-conformance suite seeds it. The service is a universal store, so there is no key type or admin command of its own:
-- **`mint+unwrap://secret/<name>#<param>`**: the private keys are in another secret of the service, in that param,
-  PEM or PKCS#8. The param may be a list, for a secret that lists several certificates.
-  - The key secret is written with an ordinary `PUT` by an administrator. Its param is redacted and it carries no
-    grants, so nobody reads it as material.
-  - The service reads it itself for the mint. The caller needs `use` only on the secret it mints from.
-  - A write that references `secret/<name>` MUST be refused unless the writer holds `update` on that secret.
-    Otherwise anyone allowed to create a secret could compute with a key they cannot manage.
-- **`mint+unwrap://ref+<source>`** (tresor-server): the private key behind a vault reference (Key Vault secret,
-  OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`. It is read at each mint and never stored.
+How a service stores what computes a parameter stays its own (048), but both servers now use the same forms, and the
+conformance suite seeds them. There is no admin command or import of the service's own. A key is written like any
+secret:
+- **`mint+unwrap://key/<name>`**: the private keys are a secret of the **service's own type `tresor_unwrap_key`**,
+  like tresor-server's `tresor_service_login`. It is a type of the service itself, not of a consumer.
+  - **Shape:** param `keys`, `VARCHAR[]` of PEM or base64 PKCS#8 / PKCS#1. A value may be a `ref+` reference.
+    `keys` is redacted.
+  - **Never served.** Such a secret is never listed, a read of its material is `404`, and a grant on it is refused.
+    So no grant can hand the key to a client by mistake, which an ordinary secret could. The service reads it
+    itself for the mint, and the caller needs `use` only on the secret it mints from.
+  - **Written** by an administrator, with an ordinary `PUT` or `CREATE PERSISTENT SECRET … IN corp (TYPE
+    tresor_unwrap_key, KEYS [...])`. For the latter, tresor registers the type `tresor_unwrap_key` in DuckDB: one
+    param `keys`, redacted, and no lookup scope, so DuckDB never picks it. The PEMs pass through the
+    administrator's DuckDB once, as any secret they create.
+  - **Checks at write:**
+    - A write that references `key/<name>` MUST be refused unless the writer holds `update` on that key secret.
+      Otherwise anyone allowed to create a secret could compute with a key they cannot manage.
+    - Each certificate the referencing secret lists must match one of the `keys`.
+- **`mint+unwrap://ref+<source>`** (tresor-server): the private key read straight from a vault reference (Key Vault
+  secret, OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`. It is read at each mint and never
+  stored.
 - **`mint+unwrap://azkv/<vault>/<key>`** (tresor-server): a KMS key, decrypted in the KMS. OAEP only.
 
-In the first two, the service performs the RSA operation (OAEP, then v1.5). The words "a key sealed in the service
-as a record of its own type … imported by tresor-server's own admin command" leave 048.
+In the first two, the service performs the RSA operation (OAEP, then v1.5). The words "imported by tresor-server's
+own admin command" leave 048.
 
-The reference server drops `unwrap_keys` and `mint+unwrap://key/<name>`, and takes `secret/<name>#<param>`.
-`test_keycloak.sh` seeds the key secret first (`conformance_backup_keys`, param `keys`, the PEMs of
-`test/data/mint`), then the backup secrets that reference it. `TRESOR_CONFORMANCE_MINT_REF` defaults to
-`mint+unwrap://secret/conformance_backup_keys#keys`, the same for both servers.
+The protocol gains one rule: a service MAY keep types of its own that it never lists, never serves as material,
+and refuses grants on. `tresor_unwrap_key` is one of them.
+
+The reference server drops `unwrap_keys` (its configuration's PEM files) and takes `tresor_unwrap_key` secrets
+through `PUT`, as tresor-server does. `test_keycloak.sh` seeds `conformance_backup_keys` first:
+`{"type":"tresor_unwrap_key","params":{"keys":{"type":"VARCHAR[]","value":[<the PEMs of test/data/mint>]}},
+"redact_keys":["keys"]}`. Then it seeds the backup secrets, with `TRESOR_CONFORMANCE_MINT_REF` defaulting to
+`mint+unwrap://key/conformance_backup_keys`, the same for both servers.
 
 ### EKM (`ASYMMETRIC KEY` in Azure Key Vault)
 
@@ -189,8 +204,8 @@ reaches the DuckDB process's memory.
   share the format). A certificate shared across purposes shares its `use` too.
 - **A 1024-bit key** is accepted, because refusing it protects nothing: the backup is already wrapped by it. The
   audit row carries the key size, so an operator sees such keys.
-- **A key secret** (`secret/<name>`) is never material to anyone, and can be referenced only by a writer who holds
-  `update` on it.
+- **A key secret** (`tresor_unwrap_key`) is never listed, never material and never granted, and only a writer who
+  holds `update` on it can reference it.
 
 ## Testing
 
@@ -207,7 +222,8 @@ reaches the DuckDB process's memory.
   - a secret mixing 1024- and 2048-bit keys;
   - `context.padding` matching, not matching, and unknown;
   - a key outside 1024-4096;
-  - `secret/<name>` written without `update` on it (refused), and read by nobody as material;
+  - `tresor_unwrap_key`: not listed, a read is `404`, a grant refused; referenced without `update` on it (refused);
+    a certificate that matches none of its `keys` (refused at write);
   - under (a): `public_keys` kept by a `PUT` without it, cleared by `[]`, refused when redacted, and `PATCH`'s verbs
     (annotate vs update, both);
   - the marker `computed` refused in an operation's param of any type.
@@ -232,7 +248,7 @@ reaches the DuckDB process's memory.
       striped set's families and by a history read's files, keyed by storage, secret, thumbprint and blob;
   - **negatives:** revoked `use` in a live session, an unknown certificate, `429`, a wrong-size input, a key that
     does not match its certificate (B);
-  - **servers:** tresor-server (keys in another secret and behind a vault reference, plus a temporary Azure stand for
+  - **servers:** tresor-server (keys in a `tresor_unwrap_key` secret and behind a vault reference, plus a temporary Azure stand for
     Key Vault and EKM), and the same run against the reference server.
 
 ## Open
