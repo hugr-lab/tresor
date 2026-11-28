@@ -49,13 +49,8 @@ docs:
     httpfs refreshes S3 credentials on its own. Variables work too: `SET motherduck_token = corp.variable(...)`.
 
     **Pipelines without passwords.** Jobs log in as themselves: GitHub Actions OIDC, Kubernetes service
-    accounts, Azure managed identities, a SPIFFE workload's JWT-SVID, a private key, a token file the platform
-    rotates - no stored secret at all. dbt-duckdb works through its profile.
-
-    **Keys that never leave the service.** Some values are computed by the service, not handed out: for an
-    encrypted SQL Server backup, the service unwraps the backup's key with the certificate's private key it
-    holds, and only the unwrapped key comes back. Another extension asks for it through a neutral contract,
-    knowing nothing of tresor; the private key never reaches the laptop.
+    accounts, Azure managed identities, a private key - no stored secret at all. dbt-duckdb works through
+    its profile.
 
     **Inside your own application.** Python, Go, Rust, Java and DuckDB-wasm in the browser: an app that
     already signed its user in hands tresor that same token (`tresor_web_token`) and each renewal - no second
