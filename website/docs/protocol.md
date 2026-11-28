@@ -198,7 +198,8 @@ DuckDB's lookup does, fetches each and checks its material. A caller allowed to 
 **A service's own types.** A service MAY keep secrets of types of its own, that serve the service
 itself and never a client: tresor-server's `tresor_service_login`, and `tresor_unwrap_key`
 ([`unwrap`](#unwrap)). Such a secret is never listed, a read of its material is `404` as for a
-missing one, and a grant on it is refused (`422 invalid`). An administrator writes, replaces,
+missing one, and a grant on it is refused (`422 invalid_secret`). A replace never changes a secret's
+type into or out of such a type (`422 invalid_secret`). An administrator writes, replaces,
 annotates and drops it as any other.
 
 ### Material
@@ -352,7 +353,7 @@ Where the private keys live is the service's own, as for every operation. The re
 and tresor-server share one form, which the conformance suite seeds: a secret of the service's own
 type **`tresor_unwrap_key`** holding `keys` (one PEM, or a list; PEM or base64 PKCS#8 / PKCS#1),
 redacted, referenced as `mint+unwrap://key/<name>`. A write that references a key secret is refused
-unless the writer holds `update` on it (`422 invalid`). A certificate that matches none of its keys
+unless the writer holds `update` on it (`422 invalid_secret`). A certificate that matches none of its keys
 is not refused at write: such an unwrap is `invalid_input`, as any.
 
 ### Conditional writes
