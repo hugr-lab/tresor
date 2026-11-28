@@ -23,7 +23,7 @@ statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint' AS corp (INSECURE_HTTP true);
 
 statement ok
-SELECT corp.mint('ctl', 'unwrap', 'reset:'::BLOB);
+SELECT corp.mint('ctl', 'private_key', 'reset:'::BLOB);
 
 # found through the secret manager, computed by the storage it came from
 query I

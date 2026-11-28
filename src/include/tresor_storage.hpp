@@ -129,7 +129,8 @@ private:
 		int64_t valid_until = 0;
 		unique_ptr<const BaseSecret> secret;
 		bool typed = false;        // its type was registered when fetched: already of the type's class (specs/032)
-		vector<string> operations; // specs/048, 050: the params only a mint serves (their values mint+<param>://)
+		//! specs/048, 050: the params only a mint serves, each with the operation its value names (mint+<operation>://)
+		vector<std::pair<string, string>> operations;
 	};
 	//! A computed value the service let the caller reuse (specs/048: `cache_ttl`).
 	struct MintCached {
@@ -162,7 +163,7 @@ private:
 	//! refresh) when it calls the service; a cache hit is counted, not emitted.
 	unique_ptr<const BaseSecret> MaterialOf(const Caller &caller, View &view, const Descriptor &descriptor,
 	                                        optional_ptr<CatalogTransaction> transaction, const string &kind = "lookup",
-	                                        optional_ptr<vector<string>> operations = nullptr,
+	                                        optional_ptr<vector<std::pair<string, string>>> operations = nullptr,
 	                                        optional_ptr<int> failed_status = nullptr);
 	//! Compute's body: throws what it does not map itself.
 	bool ComputeFor(ClientContext &context, const secret_compute::ComputeRequest &request,

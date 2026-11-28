@@ -162,7 +162,7 @@ if [ "${TRESOR_CONFORMANCE_MINT:-0}" = "1" ]; then
 			print(json.dumps({"type": "mssql_backup_key", "provider": "config", "scope": [], "redact_keys": [], "params": {
 			    "certificates": {"type": "VARCHAR[]", "value": [base64.b64encode(d).decode() for d in ders]},
 			    "thumbprints": {"type": "VARCHAR[]", "value": [hashlib.sha1(d).hexdigest().upper() for d in ders]},
-			    "unwrap": ref}}))
+			    "private_key": ref}}))
 		EOF
 		curl -sf -o /dev/null -X PUT "http://127.0.0.1:$server_port/v1/secrets/$name" \
 			-H "Authorization: Bearer $etl_token" -H 'Content-Type: application/json' -H 'If-None-Match: *' \

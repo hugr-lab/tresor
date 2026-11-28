@@ -20,21 +20,22 @@ statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint' AS corp (INSECURE_HTTP true);
 
 statement ok
-SELECT corp.mint('ctl', 'unwrap', 'reset:'::BLOB);
+SELECT corp.mint('ctl', 'private_key', 'reset:'::BLOB);
 
 # --- the secret as DuckDB holds it ------------------------------------------------------------------------------
 
-# the computed param holds the service's reference to its operation (specs/050); the rest of the material as before
+# the computed param holds the service's reference to its operation (specs/050) - a private_key, which tresor always
+# redacts when shown (compute_consumer reads the reference itself); the rest of the material as before
 query II
-SELECT tresor_secret_param('bk', 'unwrap'), tresor_secret_param('bk', 'certificates');
+SELECT tresor_secret_param('bk', 'private_key'), tresor_secret_param('bk', 'certificates');
 ----
-VARCHAR mint+unwrap://key/fake	VARCHAR[] [MIIC-ONE, MIIC-TWO]
+VARCHAR <redacted>	VARCHAR[] [MIIC-ONE, MIIC-TWO]
 
-# a generated param's reference in its place is a value like any other: nothing to mint
+# the key itself in the param (mode B): a value, nothing to mint
 statement error
-SELECT corp.mint('bk_login', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk_key', 'private_key', 'abc'::BLOB);
 ----
-has no computed param unwrap
+has no computed param private_key
 
 # --- no public params (specs/050): a listing carries descriptors only -----------------------------------------------
 
@@ -58,19 +59,19 @@ SELECT regexp_extract(comment, 'fetched (\d+)', 1) FROM corp.secrets() WHERE nam
 # --- corp.mint ------------------------------------------------------------------------------------------------
 
 query I
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 K:cba
 
 # with a context: the operation's own keys
 query I
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB, MAP {'thumbprint': '9a1f00'});
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB, MAP {'thumbprint': '9a1f00'});
 ----
 K:cba|9a1f00
 
 # not cached without the service's cache_ttl: a request per mint
 statement ok
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB);
 
 query I
 SELECT regexp_extract(comment, 'mints (\d+)', 1) FROM corp.secrets() WHERE name = 'bk';
@@ -79,29 +80,29 @@ SELECT regexp_extract(comment, 'mints (\d+)', 1) FROM corp.secrets() WHERE name 
 
 # a revoked grant fails the next mint
 statement ok
-SELECT corp.mint('ctl', 'unwrap', 'revoke:bk'::BLOB);
+SELECT corp.mint('ctl', 'private_key', 'revoke:bk'::BLOB);
 
 statement error
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 <REGEX>:.*Permission Error.*bk.*
 
 statement ok
-SELECT corp.mint('ctl', 'unwrap', 'grant:bk'::BLOB);
+SELECT corp.mint('ctl', 'private_key', 'grant:bk'::BLOB);
 
 # --- cache_ttl ------------------------------------------------------------------------------------------------
 
 query II
-SELECT corp.mint('bk_cached', 'unwrap', 'abc'::BLOB), corp.mint('bk_cached', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk_cached', 'private_key', 'abc'::BLOB), corp.mint('bk_cached', 'private_key', 'abc'::BLOB);
 ----
 K:cba	K:cba
 
 statement ok
-SELECT corp.mint('bk_cached', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk_cached', 'private_key', 'abc'::BLOB);
 
 # another input, another context: their own requests
 statement ok
-SELECT corp.mint('bk_cached', 'unwrap', 'xyz'::BLOB), corp.mint('bk_cached', 'unwrap', 'abc'::BLOB, MAP {'thumbprint': '3C0700'});
+SELECT corp.mint('bk_cached', 'private_key', 'xyz'::BLOB), corp.mint('bk_cached', 'private_key', 'abc'::BLOB, MAP {'thumbprint': '3C0700'});
 
 query I
 SELECT regexp_extract(comment, 'mints (\d+)', 1) FROM corp.secrets() WHERE name = 'bk_cached';
@@ -110,13 +111,13 @@ SELECT regexp_extract(comment, 'mints (\d+)', 1) FROM corp.secrets() WHERE name 
 
 # a new version drops it (the list names another version)
 statement ok
-SELECT corp.mint('ctl', 'unwrap', 'bump:bk_cached'::BLOB);
+SELECT corp.mint('ctl', 'private_key', 'bump:bk_cached'::BLOB);
 
 statement ok
 SELECT * FROM corp.secrets();
 
 statement ok
-SELECT corp.mint('bk_cached', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk_cached', 'private_key', 'abc'::BLOB);
 
 query I
 SELECT regexp_extract(comment, 'mints (\d+)', 1) FROM corp.secrets() WHERE name = 'bk_cached';
@@ -132,28 +133,28 @@ SELECT corp.mint('bk', 'other', 'abc'::BLOB);
 has no computed param other
 
 statement error
-SELECT corp.mint('plain', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('plain', 'private_key', 'abc'::BLOB);
 ----
-has no computed param unwrap
+has no computed param private_key
 
 statement error
-SELECT corp.mint('nope', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('nope', 'private_key', 'abc'::BLOB);
 ----
 lists no secret nope
 
 statement error
-SELECT corp.mint('bk_admin', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk_admin', 'private_key', 'abc'::BLOB);
 ----
 <REGEX>:.*Permission Error.*may not use the secret bk_admin.*
 
 # one failure for the computation, the service's detail - never the input
 statement error
-SELECT corp.mint('bk', 'unwrap', 'bad-input-1234'::BLOB);
+SELECT corp.mint('bk', 'private_key', 'bad-input-1234'::BLOB);
 ----
 <REGEX>:.*Invalid Input Error.*the input does not compute.*
 
 statement error
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB, MAP {'thumbprint': 'FFFF'});
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB, MAP {'thumbprint': 'FFFF'});
 ----
 <REGEX>:.*Invalid Input Error.*the input does not compute.*
 
@@ -166,7 +167,7 @@ SELECT count(*) FROM duckdb_logs WHERE message LIKE '%bad-input-1234%';
 foreach answer 401 403 403-actor
 
 statement error
-SELECT corp.mint('bk_answers', 'unwrap', '{answer}'::BLOB);
+SELECT corp.mint('bk_answers', 'private_key', '{answer}'::BLOB);
 ----
 <REGEX>:.*Permission Error.*
 
@@ -175,26 +176,26 @@ endloop
 foreach answer 403-mint 403-other 500 503 429 418 not-base64 empty huge
 
 statement error
-SELECT corp.mint('bk_answers', 'unwrap', '{answer}'::BLOB);
+SELECT corp.mint('bk_answers', 'private_key', '{answer}'::BLOB);
 ----
 <REGEX>:.*IO Error.*
 
 endloop
 
 statement error
-SELECT corp.mint('bk_answers', 'unwrap', '422'::BLOB);
+SELECT corp.mint('bk_answers', 'private_key', '422'::BLOB);
 ----
 <REGEX>:.*Invalid Input Error.*invalid_input.*
 
 # 404: the material read again - the param still declared, so not computed (the service does not compute it)
 statement error
-SELECT corp.mint('bk_answers', 'unwrap', '404'::BLOB);
+SELECT corp.mint('bk_answers', 'private_key', '404'::BLOB);
 ----
 <REGEX>:.*Invalid Input Error.*not_found.*
 
 # a NULL argument is NULL
 query I
-SELECT corp.mint('bk', 'unwrap', NULL) IS NULL;
+SELECT corp.mint('bk', 'private_key', NULL) IS NULL;
 ----
 true
 
@@ -204,7 +205,7 @@ statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/nomint' AS old (INSECURE_HTTP true);
 
 statement error
-SELECT old.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT old.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 does not serve computed params
 
@@ -215,7 +216,7 @@ statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint2' AS lab (INSECURE_HTTP true);
 
 query II
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB), lab.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB), lab.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 K:cba	L:cba
 
@@ -223,11 +224,11 @@ statement ok
 DETACH lab;
 
 statement error
-SELECT lab.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT lab.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 
 query I
-SELECT corp.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT corp.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 K:cba
 
@@ -236,7 +237,7 @@ statement ok
 DETACH corp;
 
 statement error
-SELECT tresor_secret_param('bk', 'unwrap');
+SELECT tresor_secret_param('bk', 'private_key');
 ----
 does not serve them
 
@@ -248,6 +249,6 @@ statement ok
 SET allow_unredacted_secrets = false;
 
 statement error
-SELECT again.mint('bk', 'unwrap', 'abc'::BLOB);
+SELECT again.mint('bk', 'private_key', 'abc'::BLOB);
 ----
 allow_unredacted_secrets

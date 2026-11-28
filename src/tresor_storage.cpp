@@ -187,6 +187,26 @@ string Encode(const string &segment) {
 }
 
 //! Keys redacted whatever the service says: a conservative net under a service that forgets to.
+//! The operation a param's value names, `mint+<operation>://...` (specs/050), or empty: the reference to what
+//! computes it, which a consumer checks with secret_compute::IsComputed(value, operation).
+string OperationOf(const string &value) {
+	static constexpr const char *PREFIX = "mint+";
+	if (value.compare(0, 5, PREFIX) != 0) {
+		return string();
+	}
+	auto end = value.find("://", 5);
+	if (end == string::npos || end == 5) {
+		return string();
+	}
+	auto operation = value.substr(5, end - 5);
+	for (auto c : operation) {
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+			return string();
+		}
+	}
+	return secret_compute::IsComputed(value, operation) ? operation : string();
+}
+
 const vector<string> &AlwaysRedacted() {
 	static const vector<string> keys {"secret",      "password",         "token",        "session_token",
 	                                  "private_key", "client_secret",    "bearer_token", "access_token",
@@ -835,7 +855,7 @@ vector<Descriptor> TresorSecretStorage::Refresh(const Caller &caller) {
 unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &caller, View &view, const Descriptor &d,
                                                              optional_ptr<CatalogTransaction> transaction,
                                                              const string &kind,
-                                                             optional_ptr<vector<string>> operations,
+                                                             optional_ptr<vector<std::pair<string, string>>> operations,
                                                              optional_ptr<int> failed_status) {
 	auto now = NowSeconds();
 	optional_ptr<ClientContext> context = transaction ? transaction->context : nullptr;
@@ -941,15 +961,16 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			                            name, d.name);
 		}
 	}
-	// specs/050: a param only the service's mint serves holds the service's reference to its operation,
-	// `mint+<param>://...` (secret_compute::IsComputed) - kept as the value, so a secret written back keeps it
-	vector<string> declared;
+	// specs/050: a param only the service's mint serves holds, instead of its value, the service's reference to the
+	// operation that computes it - `private_key = 'mint+unwrap://...'` (secret_compute::IsComputed) - kept as the
+	// value, so a secret written back keeps it
+	vector<std::pair<string, string>> declared;
 	for (auto &entry : secret->secret_map) {
 		auto &value = entry.second;
 		if (value.type().id() == LogicalTypeId::VARCHAR && !value.IsNull()) {
-			auto param = StringUtil::Lower(entry.first.GetIdentifierName());
-			if (secret_compute::IsComputed(param, StringValue::Get(value))) {
-				declared.push_back(param);
+			auto operation = OperationOf(StringValue::Get(value));
+			if (!operation.empty()) {
+				declared.emplace_back(StringUtil::Lower(entry.first.GetIdentifierName()), operation);
 			}
 		}
 	}
@@ -965,7 +986,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 	}
 	for (auto &redact : StrList(yyjson_obj_get(root, "redact_keys"))) {
 		auto lowered = StringUtil::Lower(redact);
-		if (std::find(declared.begin(), declared.end(), lowered) == declared.end()) {
+		if (std::find_if(declared.begin(), declared.end(), [&](const std::pair<string, string> &computed) {
+			    return computed.first == lowered;
+		    }) == declared.end()) {
 			secret->redact_keys.insert(Identifier(lowered));
 		}
 	}

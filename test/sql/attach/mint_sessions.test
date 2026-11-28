@@ -29,16 +29,16 @@ statement ok
 SET acl_stub_session = 'm1';
 
 query I
-SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR LIKE 'S:alice:%:cba';
+SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR LIKE 'S:alice:%:cba';
 ----
 true
 
 statement ok
-SET VARIABLE alice_first = (SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR);
+SET VARIABLE alice_first = (SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR);
 
 # reused within the session
 query I
-SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR = getvariable('alice_first');
+SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR = getvariable('alice_first');
 ----
 true
 
@@ -52,7 +52,7 @@ statement ok
 SET acl_stub_session = 'm2';
 
 query I
-SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR LIKE 'S:frank:%:cba';
+SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR LIKE 'S:frank:%:cba';
 ----
 true
 
@@ -66,7 +66,7 @@ statement ok
 SET acl_stub_session = 'm3';
 
 query II
-SELECT v LIKE 'S:alice:%:cba', v <> getvariable('alice_first') FROM (SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR AS v);
+SELECT v LIKE 'S:alice:%:cba', v <> getvariable('alice_first') FROM (SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR AS v);
 ----
 true	true
 
@@ -75,7 +75,7 @@ statement ok
 SET acl_stub_session = '';
 
 query I
-SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR LIKE 'S:client:etl:%:cba';
+SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR LIKE 'S:client:etl:%:cba';
 ----
 true
 
@@ -92,7 +92,7 @@ statement ok
 SET acl_stub_session = 'm1';
 
 query I
-SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR <> getvariable('alice_first');
+SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR <> getvariable('alice_first');
 ----
 true
 

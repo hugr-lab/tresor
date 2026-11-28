@@ -221,9 +221,10 @@ annotates and drops it as any other.
 ```
 
 - A parameter that only the [mint](#computed-parameters) serves holds, in `params`, the service's
-  reference to the operation of its own name: `"unwrap": "mint+unwrap://…"` (a `VARCHAR`), served as
-  stored. The reference names what computes it and holds nothing secret; a generated parameter's
-  reference (`mint+login://…`) is the service's to resolve and never served so.
+  reference to the operation that computes it, instead of its value: a backup key's
+  `"private_key": "mint+unwrap://…"` (a `VARCHAR`), served as stored. The reference names what
+  computes it and holds nothing secret; a generated parameter's reference (`mint+login://…`) is the
+  service's to resolve and never served so.
 
 Parameters are typed so a secret round-trips into DuckDB without loss: `{"type": "<DuckDB logical
 type>", "value": <JSON>}`; a bare string is shorthand for `VARCHAR`. Nested values (`MAP`, `STRUCT`,
@@ -267,14 +268,15 @@ downstream server, or a claim of their token:
 
 Some values need an **input** from the caller, not only their identity: SQL Server's backup key is
 an RSA private key, and what a reader needs is not the key but the unwrap of one blob the backup
-carries. Such a parameter holds the service's reference to its operation, `mint+<param>://…`, and
+carries. Such a parameter holds, instead of its value, the service's reference to the operation
+that computes it, `mint+<operation>://…` - a backup key's `private_key = 'mint+unwrap://…'` - and
 the key never leaves the service. A client keeps the reference as the parameter's value: a secret
 read back and written again keeps it.
 
 `POST /v1/secrets/{name}/mint`:
 
 ```json
-{"param": "unwrap", "input": "<base64>", "context": {"thumbprint": "9A1F…"}}
+{"param": "private_key", "operation": "unwrap", "input": "<base64>", "context": {"thumbprint": "9A1F…"}}
 ```
 
 answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
@@ -285,8 +287,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
   grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
-  cannot see is `404`, as every read; a `param` whose value in the secret is not a reference
-  `mint+<param>://…` is `404 not_found` too (a client never sends one: it reads the material).
+  cannot see is `404`, as every read; a `param` whose value in the secret is not the reference
+  `mint+<operation>://…` to the request's `operation` is `404 not_found` too (a client never sends
+  one: it reads the material, and sends the operation the value names).
 - **One failure for the computation.** An input or context the operation cannot compute is
   `422 invalid_input` with one fixed detail, whatever the cause (for `unwrap`: malformed base64, a
   wrong size, an unknown thumbprint, a wrong key, bad padding (either), a result that is not a
@@ -309,7 +312,10 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `denied`, `refused`). Never the input's content or the value.
 - **Writes.** What the reference names, and how a service stores what computes it, is the
   service's own, not part of the protocol, like a generated parameter's. A service stores what it is
-  given and refuses nothing by value.
+  given and refuses nothing by value. A secret holding references (`ref+…`, `mint+…`) is written
+  only by an administrator, as every secret is ([Permissions](#permissions)): what such a reference
+  reaches is bounded by what the service itself may read, so a service's administrators are trusted
+  with that, and its sources are kept narrow.
 
 #### `unwrap`
 

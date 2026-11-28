@@ -231,24 +231,31 @@ unique_ptr<BaseSecret> CreateTresorProvided(ClientContext &context, CreateSecret
 }
 
 //! A service's own key secret (specs/050): `CREATE PERSISTENT SECRET k IN corp (TYPE tresor_unwrap_key, KEYS
-//! [...])`. Only IN an attached tresor service - never DuckDB's memory or local file, which would keep the keys.
+//! '<PEM...>')`. Only IN an attached tresor service - never DuckDB's memory or local file, which would keep the keys.
 unique_ptr<BaseSecret> CreateUnwrapKey(ClientContext &context, CreateSecretInput &input) {
 	auto storage = input.storage_type.GetIdentifierName();
 	if (storage.empty() || !tresor::FindStorage(context, storage)) {
 		throw InvalidInputException("tresor_unwrap_key: a key secret is created only IN an attached tresor service "
 		                            "(CREATE PERSISTENT SECRET ... IN <service>)");
 	}
+	// KEYS is the keys' text: one PEM private key, or several one after another (a bundle). A VARCHAR, so that DuckDB's
+	// cast never fails on it: a failed cast would quote the key in its error. A list arrives as its text, "[...]",
+	// refused here without it.
 	auto keys = input.options.find("keys");
-	if (keys == input.options.end() || keys->second.IsNull() || ListValue::GetChildren(keys->second).empty()) {
-		throw InvalidInputException("tresor_unwrap_key: KEYS is required: a list of PEM private keys");
+	if (keys == input.options.end() || keys->second.IsNull() || StringValue::Get(keys->second).empty()) {
+		throw InvalidInputException("tresor_unwrap_key: KEYS is required: the PEM private key, or several one after "
+		                            "another");
 	}
-	for (auto &key : ListValue::GetChildren(keys->second)) {
-		if (key.IsNull() || StringValue::Get(key).empty()) {
-			throw InvalidInputException("tresor_unwrap_key: KEYS holds an empty key");
-		}
+	auto &text = StringValue::Get(keys->second);
+	auto base64 = [](char c) {
+		return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+	};
+	if (!StringUtil::StartsWith(text, "-----BEGIN") && !base64(text[0])) {
+		throw InvalidInputException("tresor_unwrap_key: KEYS is the PEM text itself - several keys one after another "
+		                            "in one string, not a list");
 	}
 	auto secret = make_uniq<KeyValueSecret>(input.scope, input.type, input.provider, input.name);
-	secret->secret_map[Identifier("keys")] = keys->second;
+	secret->secret_map[Identifier("keys")] = Value(text);
 	secret->redact_keys = {"keys"};
 	return std::move(secret);
 }
@@ -285,7 +292,7 @@ void RegisterTresorSecret(ExtensionLoader &loader) {
 	unwrap_key_function.secret_type = "tresor_unwrap_key";
 	unwrap_key_function.provider = Identifier("config");
 	unwrap_key_function.function = CreateUnwrapKey;
-	unwrap_key_function.named_parameters["keys"] = LogicalType::LIST(LogicalType::VARCHAR);
+	unwrap_key_function.named_parameters["keys"] = LogicalType::VARCHAR;
 	loader.RegisterFunction(unwrap_key_function);
 
 	// the S3-family types are httpfs's: duckdb checks a type at CREATE, not here, so httpfs may load later

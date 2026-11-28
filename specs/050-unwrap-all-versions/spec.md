@@ -27,6 +27,24 @@ served), a vault reference, or a KMS key.
 
 ## Design
 
+### The param holds the reference: `private_key = 'mint+unwrap://…'` (the owner, 2026-11-28)
+
+mssql-extension proposed and the owner accepted: a secret's param is either its material or the reference to the
+operation that computes it. A backup key always has `certificate(s)` + `private_key`. Mode B holds the key, and mode A
+holds `private_key = 'mint+unwrap://key/<name>'`. There is no `unwrap` param, and so no "neither" case.
+- **The contract:** `secret_compute::IsComputed(value, operation)`. The consumer asks for the operation it expects
+  (`IsComputed(value, "unwrap")`), so another reference never reads as it.
+- **The protocol:** the mint request carries `operation`, which the client derives from the value it read. The
+  service checks it against the stored reference, and a mismatch is `404`.
+- **SQL:** `corp.mint(secret, 'private_key', input [, context])` stays, gated by `allow_unredacted_secrets` like any
+  view of material, with `use` as the right.
+- **Permissions:** writing a reference needs `update` on the key secret, computing needs `use` on the referencing
+  secret, and the key secret is never served. Secrets with references are written only by administrators, whose
+  trust is bounded by what the service may read (tresor-server keeps its `ref+` sources narrow).
+- **`KEYS`** of `tresor_unwrap_key` is the keys' text (one PEM, or several one after another), a `VARCHAR`. A list
+  arrives as its text and is refused by a fixed message. DuckDB's cast of a string to a list would quote the key in
+  its error, so `KEYS` is never declared as a list.
+
 ### No `operations`, no marker: the reference is the sign
 
 The owner decided (2026-11-28) that a computed param keeps the service's reference as its value:
@@ -49,15 +67,15 @@ One reading order serves both modes:
 3. mssql takes the `mssql_backup_key` secrets of the longest scope that matches the path, and only those: a
    shorter scope's are never fetched, as in DuckDB's own lookup (087 D3). It fetches each by name and takes the one
    whose certificates hold the thumbprint. A file that none of them holds is refused. The fetched secret is one of three kinds:
-   - **`unwrap = 'mint+unwrap://…'`** (mode A): steps 4-6;
-   - **no marker, with `private_key`** (mode B): mssql unwraps locally (OAEP, then v1.5 with implicit rejection),
+   - **`private_key = 'mint+unwrap://…'`** (mode A): steps 4-6;
+   - **`private_key` the key itself** (mode B): mssql unwraps locally (OAEP, then v1.5 with implicit rejection),
      having checked that the key is the certificate's. A `ref+` in the service is resolved when the material is
      served, so tresor and mssql see the key either way;
    - **neither**: refused, naming the secret.
 4. mssql asks `secret_compute` for the secret's storage, the secret, `unwrap`, the wrapped key and
    `context.thumbprint`. tresor:
    - checks that a statement is running, the param holds `mint+unwrap://`, `capabilities.mint` and the input's
-     size;
+     size, and sends the operation the value names;
    - checks its cache;
    - sends `POST /v1/secrets/{name}/mint` as the caller (under a duckdb-acl session, the server with the user's
      grants).

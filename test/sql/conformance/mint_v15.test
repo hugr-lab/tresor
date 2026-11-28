@@ -60,28 +60,28 @@ SELECT count(*), count(DISTINCT version) FROM vectors;
 # every one unwraps to its PLAINTEXTKEYBLOB, by its thumbprint
 query I
 SELECT count(*) FROM vectors
-WHERE hex(svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped, MAP {'thumbprint': thumbprint}))
+WHERE hex(svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'private_key', wrapped, MAP {'thumbprint': thumbprint}))
       = hex(value);
 ----
 10
 
 # a vector under the other certificate's thumbprint: the one answer, as for any input that does not compute
 statement error
-SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped, MAP {'thumbprint': other})
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'private_key', wrapped, MAP {'thumbprint': other})
 FROM vectors WHERE version = '2019' AND name LIKE 'enc_aes_128%';
 ----
 <REGEX>:.*Invalid Input Error.*invalid_input.*
 
 # a padding hint that does not match the input: the same answer
 statement error
-SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped,
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'private_key', wrapped,
     MAP {'thumbprint': thumbprint, 'padding': 'oaep-sha256'})
 FROM vectors WHERE version = '2022' AND name LIKE 'tde256%';
 ----
 <REGEX>:.*Invalid Input Error.*invalid_input.*
 
 query I
-SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped,
+SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'private_key', wrapped,
     MAP {'thumbprint': thumbprint, 'padding': 'pkcs1v15'})) = hex(value)
 FROM vectors WHERE version = '2022' AND name LIKE 'tde256%';
 ----

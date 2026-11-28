@@ -199,26 +199,26 @@ UNWRAP = "mint+unwrap://key/fake"  # a computed param holds its reference (specs
 MINT_SECRETS = {
     # the backup key: unwrap computed; a consumer chooses it by scope, then checks the material's thumbprints
     "bk": {"type": "mssql_backup_key", "scope": ["az://backups/"], "permissions": ["use"], 
-           "params": {"certificates": CERTS, "thumbprints": THUMBS, "unwrap": UNWRAP}},
+           "params": {"certificates": CERTS, "thumbprints": THUMBS, "private_key": UNWRAP}},
     # the same certificate under a shorter scope: never a candidate where bk's scope matches (specs/050)
     "bk_shallow": {"type": "mssql_backup_key", "scope": ["az://"], "permissions": ["use"], 
-                   "params": {"certificates": CERTS, "thumbprints": THUMBS, "unwrap": UNWRAP}},
+                   "params": {"certificates": CERTS, "thumbprints": THUMBS, "private_key": UNWRAP}},
     # the same, and the service lets a client reuse a value for 60 s
     "bk_cached": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], 
-                  "params": {"certificates": CERTS, "unwrap": UNWRAP}, "cache_ttl": 60},
+                  "params": {"certificates": CERTS, "private_key": UNWRAP}, "cache_ttl": 60},
     # an administrator's view: no use
     "bk_admin": {"type": "mssql_backup_key", "scope": [], "permissions": ["annotate"], 
-                 "params": {"certificates": CERTS, "unwrap": UNWRAP}},
-    # a generated param's reference is not a computed one (only mint+<param>:// is): a value like any other
-    "bk_login": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
-                 "params": {"unwrap": "mint+login://idp"}},
+                 "params": {"certificates": CERTS, "private_key": UNWRAP}},
+    # a key in the param, not a reference: nothing to compute (mode B)
+    "bk_key": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
+               "params": {"certificates": CERTS, "private_key": "LS0tLS1CRUdJTi1mYWtlLWtleQ=="}},
     # a plain secret: nothing computed
     "plain": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"certificates": CERTS}},
     # the mint's answers on demand: the input names one (below)
     "bk_answers": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], 
-                   "params": {"unwrap": UNWRAP}},
+                   "params": {"private_key": UNWRAP}},
     # the test's controls, through a mint: revoke:<name>, grant:<name>, bump:<name> (its version)
-    "ctl": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"unwrap": UNWRAP}},
+    "ctl": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"private_key": UNWRAP}},
 }
 MINTS = {}        # secret name -> mint requests
 MINT_STATE = {}   # secret name -> {"revoked": bool, "version": n}
@@ -996,8 +996,9 @@ class Handler(BaseHTTPRequestHandler):
         if revoked or "use" not in sec["permissions"]:
             self.problem(403, "no_verb", "the caller's roles do not hold use")
             return
-        param = request.get("param") or ""
-        if not str(sec["params"].get(param, "")).startswith("mint+%s://" % param) or not param:
+        param, operation = request.get("param") or "", request.get("operation") or ""
+        # the param's value names the operation that computes it (specs/050); the request must name the same
+        if operation != "unwrap" or not str(sec["params"].get(param, "")).startswith("mint+%s://" % operation):
             self.problem(404, "not_found", "no such operation")
             return
         try:
@@ -1136,7 +1137,7 @@ class Handler(BaseHTTPRequestHandler):
         }
         if realm == "actmint":  # specs/048: computed for the effective user, a value reusable for 60 s
             listing["sess_bk"] = {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
-                                  "params": {"unwrap": UNWRAP}, "redact_keys": []}
+                                  "params": {"private_key": UNWRAP}, "redact_keys": []}
         if rest == "/v1/secrets":
             self.send(200, [descriptor(n, sec) for n, sec in listing.items()])
             return

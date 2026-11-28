@@ -79,14 +79,15 @@ ComputeRequest RequestOf(ClientContext &context, const string &name, const strin
                          const string &thumbprint) {
 	unique_ptr<SecretEntry> entry;
 	auto &secret = Find(context, name, storage, entry);
-	auto unwrap = secret.secret_map.find(Identifier("unwrap"));
-	if (unwrap == secret.secret_map.end() || !secret_compute::IsComputed("unwrap", unwrap->second.ToString())) {
+	// specs/050: the private key, or the service's reference to the unwrap that stands for it
+	auto key = secret.secret_map.find(Identifier("private_key"));
+	if (key == secret.secret_map.end() || !secret_compute::IsComputed(key->second.ToString(), "unwrap")) {
 		throw InvalidInputException("compute_consumer: the secret '%s' has no computed unwrap", name);
 	}
 	ComputeRequest request;
 	request.storage = entry->storage_mode;
 	request.secret = secret.GetName().GetIdentifierName();
-	request.param = "unwrap";
+	request.param = "private_key";
 	request.input = input;
 	if (!thumbprint.empty()) {
 		request.context["thumbprint"] = thumbprint;
