@@ -5,7 +5,7 @@
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
   SQL Server 2017 to 2025 through tresor. The service is a universal secrets server: it only stores secrets and gives
-  access to them, and knows nothing of secret types.
+  access to them, and knows nothing of secret types. No public params: a consumer chooses by scope.
 - **Amends**: specs/048 (`unwrap`, public params, where the key lives). **tresor**: the DuckDB type
   `tresor_unwrap_key`. **Spans**: tresor-server (the service: v1.5,
   1024, key references, KMS keys), mssql-extension spec 087 (the consumer: EKM's backup header, fixtures)
@@ -21,8 +21,9 @@ serve every version:
   The service unwraps it in Key Vault, so the key never leaves it.
 
 It also takes secret types out of the protocol and the services. An operation and its parameters define what a
-service does; the secret's type is the client's business. Public params are declared per secret. The private key
-is a secret of the service's own type `tresor_unwrap_key` (never served), a vault reference, or a KMS key.
+service does, and the secret's type is the client's business. 048's public params go: a consumer chooses by scope and
+checks each candidate it fetches. The private key is a secret of the service's own type `tresor_unwrap_key` (never
+served), a vault reference, or a KMS key.
 
 ## Design
 
@@ -36,7 +37,7 @@ is a secret of the service's own type `tresor_unwrap_key` (never served), a vaul
 
 A conformance test keeps using `mssql_backup_key`, because that is the client's type, not the service's. The
 reference server also stops treating `mssql_backup_key` specially:
-- its built-in public list goes (*Public params*);
+- its public params go (*No public params*);
 - it refuses the marker `computed` in any operation's param, of any type, instead of in any param of an
   `mssql_backup_key` (`server/internal/api/unwrap.go`).
 
@@ -128,41 +129,30 @@ their key wrapped by an asymmetric key held by an EKM provider. SQL Server Conne
 leaves Key Vault.
 
 The key is chosen by the asymmetric key's identifier instead of a certificate's thumbprint. That needs a new
-`context` key and a public param naming the identifiers a secret serves. The protocol's *Keys* rule ("the
+`context` key and a param naming the identifiers a secret serves. The protocol's *Keys* rule ("the
 certificates a secret lists are the only keys it unwraps with") then admits the asymmetric keys a secret lists
 too. *Open* lists what is measured before this is final.
 
-### Public params, without types
+### No public params
 
-Which params are public is no longer decided by the secret's type (048: "tresor-server: by the secret's type").
-There are two ways, for the owner to choose (*Open*).
+048's public params (a descriptor's `public`: thumbprints shown in the listing) are **removed**, by the owner's
+decision. They were never released (0.2.0 was withdrawn).
 
-**(a) Per secret, at write** (recommended). `public_keys` is the list of params that holders of `use` see in the
-descriptor's `public`.
-- **Discovery**: `capabilities.public_keys`. A client never sends it to a service that does not advertise it, since
-  a 048 service need not refuse unknown fields.
-- **`PUT`**: `public_keys` is optional. Absent keeps the current list, which is the one exception to `PUT`'s full
-  replace, so a `CREATE OR REPLACE` that rotates a key does not unpublish the secret. `[]` clears the list.
-- **`PATCH /v1/secrets/{name}`**: `{"public_keys": [...]}` requires `update`, and `{"comment": …}` requires
-  `annotate`, as today. A body with both requires both.
-- **The descriptor** carries `public_keys` for holders of `update`, so a client can round-trip it.
-- **The rules of 048 apply**: never a redacted, generated or operation key. A `PUT` or `PATCH` that would make a
-  public key one of those is refused, `422 invalid` naming the key.
-- **tresor**: `corp.set_public(secret, ['thumbprints'])` after `CREATE PERSISTENT SECRET … IN corp`. DuckDB's
-  `BindCreateSecret` refuses any option the type's function does not declare, so this cannot be a `CREATE SECRET`
-  option. `corp.secrets()` shows `public_keys` to an administrator.
+A consumer chooses by scope and checks each candidate:
+1. It takes the secrets whose scope matches the backup's path, longest first, as DuckDB's own lookup does.
+2. It fetches each one by name.
+3. It checks the thumbprints or certificates in the fetched material, and takes the first that holds the backup's
+   certificate.
 
-**(b) The operator's configuration**, keyed by the type name as an opaque string. This is the reference server's and
-tresor-server#119's `public_params`. It needs no protocol change, but a type name stays the key. tresor-server keeps
-it only as an interim, until (a) is in protocol.md.
+A caller allowed to fetch a secret may see it, so fetching a candidate that does not match reveals nothing it
+could not ask for.
 
-Either way, the reference server loses its built-in list for `mssql_backup_key`, and the docs say so as a migration
-note (`website/docs/reference-server.md`). Until then CI relies on that list. The suite either calls `set_public`
-behind `TRESOR_CONFORMANCE_PUBLIC_KEYS` (a), or `test_keycloak.sh` configures `public_params` (b).
-
-What mssql needs public for a holder of `use` is the thumbprints (`thumbprints` or `thumbprint`), plus the EKM
-identifier once it is named. It reads `certificates` only from the material. A secret with no public thumbprint is
-listed, but never chosen.
+What goes:
+- `public` in protocol.md's descriptor;
+- the reference server's `public_params` and its built-in list for `mssql_backup_key`;
+- tresor's `public` column in `corp.secrets()`, and public values in `duckdb_secrets()`;
+- the conformance checks of `public`;
+- tresor-server#119's `public_params`.
 
 ### Mode B: delivered keys
 
@@ -179,11 +169,7 @@ reaches the DuckDB process's memory.
 
 ### protocol.md, in one PR with the reference server
 
-- **Descriptor.** `public`'s "which are public is the service's configuration (tresor-server: by the secret's type)"
-  is replaced by (a) or (b).
-- **The Secrets table, `PATCH`, Conditional writes and Permissions.** Under (a): `public_keys`, its verbs, and
-  absent-keeps.
-- **Discovery.** Under (a): `capabilities.public_keys`.
+- **Descriptor**: `public` goes.
 - **Computed parameters.**
   - `context` gains `padding`.
   - The failure causes: "bad padding" now covers both paddings.
@@ -194,7 +180,9 @@ reaches the DuckDB process's memory.
     service performs the RSA operation".
   - "OAEP's check tells the right one" becomes "the blob's check tells the right one".
   - *Keys* admits EKM's keys, once measured.
-- **Conformance.** A v1.5 vector behind its gate, and `public_keys` under (a).
+- **Secrets**: a service's own types (`tresor_unwrap_key`, `tresor_service_login`), never listed, never served,
+  never granted.
+- **Conformance**: a v1.5 vector behind its gate; no `public`.
 
 ## Enforcement & security
 
@@ -228,12 +216,10 @@ reaches the DuckDB process's memory.
   - a key outside 1024-4096;
   - `tresor_unwrap_key`: not listed, a read is `404`, a grant refused; referenced without `update` on it (refused);
     a certificate that matches none of its `keys` (refused at write);
-  - under (a): `public_keys` kept by a `PUT` without it, cleared by `[]`, refused when redacted, and `PATCH`'s verbs
-    (annotate vs update, both);
   - the marker `computed` refused in an operation's param of any type.
 - **Conformance** (`test/sql/conformance/mint.test`):
   - a v1.5 vector, when its env var says the service serves v1.5;
-  - under (a), `public_keys` behind its gate;
+  - no `public` on any descriptor;
   - the key secret seeded by `test_keycloak.sh` for both servers.
 - **The acceptance**, which is the release gate (agreed with mssql-extension and tresor-server):
   - **SQL Server 2017, 2019, 2022 and 2025.** For each version:
@@ -263,9 +249,8 @@ reaches the DuckDB process's memory.
    - whether the wrapped blob is the same 44-byte PLAINTEXTKEYBLOB, in the same byte order;
    - Connector's padding: unwrapKey/decrypt on the backup's own blob under RSA-OAEP, RSA-OAEP-256 and RSA1_5.
 
-   That settles the `context` key, the public param, the wrap format, and possibly v1.5 through Key Vault, which is
+   That settles the `context` key, the identifier's param, the wrap format, and possibly v1.5 through Key Vault, which is
    the owner's call.
-2. **Public params: (a) or (b).** The owner's call.
-3. **The Azure stand**, a paid resource, needs the owner's go-ahead.
-4. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
+2. **The Azure stand**, a paid resource, needs the owner's go-ahead.
+3. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
    start under Rosetta. 2017's PLAINTEXTKEYBLOB size is measured there too.
