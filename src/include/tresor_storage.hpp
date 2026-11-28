@@ -34,13 +34,6 @@ struct Descriptor {
 	bool dynamic = false;
 	string updated_at;
 	string version;
-	//! specs/048: the descriptor's public params - key, type and the value's JSON text (parsed where a connection is)
-	struct PublicParam {
-		string key;
-		string type;
-		string json;
-	};
-	vector<PublicParam> public_params;
 
 	bool May(const string &verb) const {
 		return std::find(permissions.begin(), permissions.end(), verb) != permissions.end();
@@ -114,9 +107,6 @@ public:
 	//! no message carries the input or a computed byte.
 	bool Compute(ClientContext &context, const secret_compute::ComputeRequest &request,
 	             secret_compute::ComputedValue &out, secret_compute::ComputeError &error) noexcept;
-	//! The descriptor's public params as DuckDB values (a type that does not parse is left out).
-	static vector<std::pair<string, Value>> PublicValues(const Descriptor &descriptor,
-	                                                     optional_ptr<ClientContext> context);
 
 	//! An audited operation of this storage's service, as `caller` (specs/011).
 	Audited Audit(const string &kind, const Caller &caller, optional_ptr<ClientContext> context);

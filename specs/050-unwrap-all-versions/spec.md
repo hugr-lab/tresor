@@ -69,8 +69,10 @@ One reading order serves both modes:
 A conformance test keeps using `mssql_backup_key`, because that is the client's type, not the service's. The
 reference server also stops treating `mssql_backup_key` specially:
 - its public params go (*No public params*);
-- it refuses the marker `computed` in any operation's param, of any type, instead of in any param of an
-  `mssql_backup_key` (`server/internal/api/unwrap.go`).
+- it no longer refuses the marker `computed` at write. The owner decided that a service stores any string and refuses
+  nothing by value, so the guard moves to tresor: a write that carries the marker as a param's value is refused
+  there, because a secret read back from a service and written again would replace the service's reference with
+  the marker.
 
 ### Decryption
 
@@ -248,7 +250,7 @@ reaches the DuckDB process's memory.
   - a key outside 1024-4096;
   - `tresor_unwrap_key`: not listed, a read is `404`, a grant refused; referenced without `update` on it (refused);
     a certificate that matches none of its `keys` (refused at write);
-  - the marker `computed` refused in an operation's param of any type.
+  - tresor refuses to write a param whose value is the marker `computed`; the service accepts any string.
 - **Conformance** (`test/sql/conformance/mint.test`):
   - a v1.5 vector, when its env var says the service serves v1.5;
   - no `public` on any descriptor;

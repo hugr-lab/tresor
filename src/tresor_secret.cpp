@@ -230,6 +230,29 @@ unique_ptr<BaseSecret> CreateTresorProvided(ClientContext &context, CreateSecret
 	return make_uniq<KeyValueSecret>(*key_value);
 }
 
+//! A service's own key secret (specs/050): `CREATE PERSISTENT SECRET k IN corp (TYPE tresor_unwrap_key, KEYS
+//! [...])`. Only IN an attached tresor service - never DuckDB's memory or local file, which would keep the keys.
+unique_ptr<BaseSecret> CreateUnwrapKey(ClientContext &context, CreateSecretInput &input) {
+	auto storage = input.storage_type.GetIdentifierName();
+	if (storage.empty() || !tresor::FindStorage(context, storage)) {
+		throw InvalidInputException("tresor_unwrap_key: a key secret is created only IN an attached tresor service "
+		                            "(CREATE PERSISTENT SECRET ... IN <service>)");
+	}
+	auto keys = input.options.find("keys");
+	if (keys == input.options.end() || keys->second.IsNull() || ListValue::GetChildren(keys->second).empty()) {
+		throw InvalidInputException("tresor_unwrap_key: KEYS is required: a list of PEM private keys");
+	}
+	for (auto &key : ListValue::GetChildren(keys->second)) {
+		if (key.IsNull() || StringValue::Get(key).empty()) {
+			throw InvalidInputException("tresor_unwrap_key: KEYS holds an empty key");
+		}
+	}
+	auto secret = make_uniq<KeyValueSecret>(input.scope, input.type, input.provider, input.name);
+	secret->secret_map[Identifier("keys")] = keys->second;
+	secret->redact_keys = {"keys"};
+	return std::move(secret);
+}
+
 } // namespace
 
 void RegisterTresorSecret(ExtensionLoader &loader) {
@@ -250,6 +273,20 @@ void RegisterTresorSecret(ExtensionLoader &loader) {
 		function.named_parameters[name] = LogicalType::VARCHAR;
 	}
 	loader.RegisterFunction(function);
+
+	// specs/050: the service's own key secret, written through tresor and never served back
+	SecretType unwrap_key;
+	unwrap_key.name = Identifier("tresor_unwrap_key");
+	unwrap_key.deserializer = KeyValueSecret::Deserialize<KeyValueSecret>;
+	unwrap_key.default_provider = "config";
+	unwrap_key.extension = "tresor";
+	loader.RegisterSecretType(unwrap_key);
+	CreateSecretFunction unwrap_key_function;
+	unwrap_key_function.secret_type = "tresor_unwrap_key";
+	unwrap_key_function.provider = Identifier("config");
+	unwrap_key_function.function = CreateUnwrapKey;
+	unwrap_key_function.named_parameters["keys"] = LogicalType::LIST(LogicalType::VARCHAR);
+	loader.RegisterFunction(unwrap_key_function);
 
 	// the S3-family types are httpfs's: duckdb checks a type at CREATE, not here, so httpfs may load later
 	for (auto type : {"s3", "r2", "gcs", "aws"}) { // httpfs's S3SecretConfig::SecretTypes()

@@ -300,8 +300,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `denied`, `refused`). Never the input's content or the value.
 - **Writes.** How a service stores what computes a parameter is its own, not part of the protocol,
   like a generated parameter's. A client shows an operation's parameter in the DuckDB secret as the
-  marker `computed`; a service MUST refuse a write that stores `computed` as an operation's
-  parameter (a secret read back and written again).
+  marker `computed`. A service stores what it is given and refuses nothing by value. It is the
+  client that never writes the marker back (a secret read back and written again would replace the
+  service's reference with it).
 
 #### `unwrap`
 
