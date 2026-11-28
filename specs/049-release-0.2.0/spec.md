@@ -36,6 +36,11 @@ client or a service, as protocol.md's banner allows.
    - the end-to-end read of mssql's `enc_sample.bak`, `tde_sample.bak` and `tde_sample_xpress.bak` through the
      reference server (2026-11-28): mssql-extension feat/087 against tresor built at its DuckDB pin; the rows match
      the reads with local keys, and a revoked `use` is refused before any mint.
+
+   Already checked live for 046 and 047: `scripts/live/spiffe_keycloak.sh` (a SPIFFE workload's login to Keycloak),
+   and the live check against SPIRE and tresor-server 0.8.5 (9958f06). Not re-run: no login code changed since.
+   Entra's live checks (`scripts/dev/entra_live.sh`) are not re-run either: 046 and 047 add login sources and do not
+   change the existing flows.
 3. **The tag `v0.2.0`** goes on the merged commit, and then the Distribution build of the tag runs:
    `SELECT tresor_version()` on its artifact must answer `v0.2.0`. pages.yml then snapshots the docs as 0.2.0.
    If the tag is later than 2026-11-28, that date moves in CHANGELOG and here.
@@ -47,6 +52,18 @@ client or a service, as protocol.md's banner allows.
    in its own session.
 
 Steps 3 to 5 are outward and cannot be undone: each waits for the owner's word.
+
+## What depends on others
+
+Computed parameters are complete in tresor, but no release uses them end to end yet:
+- **The consumer**: mssql-extension's spec 087 (branch feat/087-computed-keys) builds on duckdb-ext-common v0.17.0 and
+  is not released.
+- **The production service**: tresor-server's mint (its #113, spec 039) is not in a tag yet. Its first version serves
+  only a sealed key; a key referenced in a KMS is a later phase.
+
+Today the reference server serves it, from PEM files. Publishing tresor first is the order these need: mssql's
+community build can rely on a tresor in community that provides the contract. The descriptor and CHANGELOG
+therefore describe what tresor does, and claim neither a released consumer nor KMS keys.
 
 ## Testing
 

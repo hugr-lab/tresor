@@ -16,19 +16,20 @@ in discovery, and a client or service may ignore it.
 ### Added
 
 - **Computed parameters** (specs/048): the service computes a parameter's value from the caller's bytes, and the
-  material never leaves it. The first operation is `unwrap`, an RSA-OAEP unwrap of a SQL Server backup's key by a key
-  the service holds or references in a KMS.
+  material never leaves it. The first operation is `unwrap`, an RSA-OAEP unwrap of a SQL Server backup's key by the
+  certificate's private key the service holds.
   - **The protocol** (additions to version 1): `capabilities.mint`, a material's `operations`, a descriptor's
     `public` params (with `use` only), `POST /v1/secrets/{name}/mint`, and the errors `422 invalid_input` and
-    `429 rate_limited`.
+    `429 rate_limited`, all advertised by `capabilities.mint`.
   - **The client**: a param the service computes is held in DuckDB as the marker `computed`. Another extension asks
     the secret's storage for its value through duckdb-ext-common's neutral contract `contracts/secret_compute.hpp`
-    (v0.17.0, its spec 020), with no dependency on tresor; mssql-extension's encrypted backups are the first such
-    consumer. The answer is cached for the service's `cache_ttl` and audited as `mint`.
+    (v0.17.0, its spec 020), with no dependency on tresor. It is built for mssql-extension's encrypted backups (its
+    spec 087, not released yet), checked end to end through the reference server. The answer is cached for the service's `cache_ttl` and audited as `mint`.
   - **SQL**: `corp.mint(secret, param, input [, context])` and a `public` column in `corp.secrets()`. Public params are
     also shown in `duckdb_secrets()`, without any material being fetched.
-  - **The reference server**: `mint+unwrap://key/<name>` with `unwrap_keys` in its config, and the public params of
-    `mssql_backup_key`.
+  - **The audit**: the kind `mint` and the reason codes `invalid_input` and `rate_limited`.
+  - **The reference server**: `mint+unwrap://key/<name>` with `unwrap_keys` in its config (PEM files), and
+    `public_params` per secret type (built in for `mssql_backup_key`).
 - **windows_arm64**: built and tested by the distribution workflow, and opted into in the community descriptor.
 - **A SPIFFE workload's login** (specs/046): `ASSERTION_SOURCE 'spiffe'` with `ASSERTION_FILE` (the JWT-SVID
   spiffe-helper writes) and `SPIFFE_ID`. The SVID is checked before it is sent - its `sub`, its `aud` (the issuer,
@@ -41,6 +42,11 @@ in discovery, and a client or service may ignore it.
   it expires and after a 401 - so a token the platform rotates is picked up. A JWT is sent only for the service's
   audience, from an issuer it lists, unexpired; with **`SPIFFE_ID`** the file holds a JWT-SVID, checked as specs/046
   checks one: the workload's login to a service that trusts SPIRE itself (tresor-server's spec 038, "path B").
+
+### Changed
+
+- **duckdb-ext-common v0.17.0** (from v0.15.0). Its v0.16.0 changed `oidc/include/oidc_core.hpp`: a build with tresor
+  and duckdb-acl in one image (hugr-node) needs duckdb-acl on v0.16.0 or later (acl #293).
 
 ### Fixed
 

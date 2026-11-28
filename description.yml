@@ -53,10 +53,10 @@ docs:
     accounts, Azure managed identities, a SPIFFE workload's JWT-SVID, a private key, a token file the platform
     rotates - no stored secret at all. dbt-duckdb works through its profile.
 
-    **Keys that never leave the service.** Some values are computed by the service, not handed out. For an
-    encrypted SQL Server backup, the service unwraps the backup's key with a key it holds or references in a
-    KMS, and only the unwrapped result comes back. mssql reads the backup without the certificate's private key
-    ever reaching the laptop.
+    **Keys that never leave the service.** Some values are computed by the service, not handed out: for an
+    encrypted SQL Server backup, the service unwraps the backup's key with the certificate's private key it
+    holds, and only the unwrapped key comes back. Another extension asks for it through a neutral contract,
+    knowing nothing of tresor; the private key never reaches the laptop.
 
     **Inside your own application.** Python, Go, Rust, Java and DuckDB-wasm in the browser: an app that
     already signed its user in hands tresor that same token (`tresor_web_token`) and each renewal - no second
