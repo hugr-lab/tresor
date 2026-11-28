@@ -287,7 +287,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
   grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
-  cannot see is `404`, as every read; a `param` whose value in the secret is not the reference
+  cannot see is `404`, as every read; an `operation` missing, or one the param does not name
+  (operations compare in lower case), and a `param` whose value in the secret is not the reference
   `mint+<operation>://…` to the request's `operation` is `404 not_found` too (a client never sends
   one: it reads the material, and sends the operation the value names).
 - **One failure for the computation.** An input or context the operation cannot compute is
@@ -312,7 +313,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `denied`, `refused`). Never the input's content or the value.
 - **Writes.** What the reference names, and how a service stores what computes it, is the
   service's own, not part of the protocol, like a generated parameter's. A service stores what it is
-  given and refuses nothing by value. A secret holding references (`ref+…`, `mint+…`) is written
+  given and refuses nothing by value, beyond its own syntax: a reference it cannot parse, an
+  operation it does not serve, or a literal that would be served as a reference (`422
+  invalid_secret`, naming the parameter). A secret holding references (`ref+…`, `mint+…`) is written
   only by an administrator, as every secret is ([Permissions](#permissions)): what such a reference
   reaches is bounded by what the service itself may read, so a service's administrators are trusted
   with that, and its sources are kept narrow.
