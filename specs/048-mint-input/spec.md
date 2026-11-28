@@ -73,9 +73,11 @@ thing the secret holds and the reader needs only one use of it per backup: unwra
 - **Errors**: `invalid_input` (422), `rate_limited` (429) are added to the table.
 - **Conformance**: `TRESOR_CONFORMANCE_MINT=1` - a secret with an operation, its descriptor's public params, a mint
   with a known vector, an input that does not compute, a param not declared, a caller without `use`.
-- How a service stores what computes an operation is its own (tresor-server: `"unwrap": "mint+unwrap://<backend>"`,
-  as the `mint+` generators, naming a key held as a secret of its own type that is never served - as
-  `tresor_service_login` - written by an administrator with a plain `PUT`): not part of the protocol.
+- How a service stores what computes an operation is its own, not part of the protocol (tresor-server: a
+  `mint+unwrap://` reference - to a KMS key version, `azkv/…/<version>`, `aws/<arn>`, `gcp/…/cryptoKeyVersions/<n>`,
+  `vault/<mount>/<key>?version=<n>`, the version required, with the sources and allow-list of its `ref+`; or to a key
+  sealed in the service as a record of its own type that is never served, imported by tresor-server's own admin
+  command, never through a DuckDB).
 
 ### The secret, as DuckDB holds it
 
@@ -101,12 +103,15 @@ duckdb-ext-common itself, not by a producer (any storage may provide it, any ext
 ```cpp
 // the consumer (mssql): the secret as the secret manager gave it - a lookup's match, or GetSecretByName's entry
 auto &entry = *match.secret_entry;
-auto &secret = dynamic_cast<const KeyValueSecret &>(*entry.secret);
-if (secret.TryGetValue("unwrap").ToString() == SecretCompute::MARKER) {
+// its params read as the consumer reads its secret today (its own class, or a key-value secret)
+if (unwrap_param == SecretCompute::MARKER) {
 	string why;
 	auto compute = SecretCompute::Reach(db.GetObjectCache(), why); // null: another version of the contract
 	ComputedValue out;                                             // wiped when it goes
-	compute->Compute(context, entry.storage_mode, secret.GetName(), "unwrap", wrapped_blob, out);
+	ComputeError error;
+	if (!compute || !compute->Compute(context, entry.storage_mode, entry.secret->GetName(), "unwrap", blob, out, error)) {
+		throw ...; // the consumer's own exception, from error.kind and error.message
+	}
 	// out.value: the bytes; out.reusable_until: unix seconds, 0 = for this statement only
 }
 ```
@@ -119,10 +124,13 @@ compute->Provide("corp", provider);   // shared_ptr<SecretComputeProvider>: virt
 - `Compute(ClientContext &, const string &storage, const string &secret, const string &param, const string &input,
   ComputedValue &out)` - `storage` is the secret entry's `storage_mode`, as the secret manager names it. The
   registry hands the call to the provider of that storage; a storage that provides none is refused
-  (`InvalidInputException`: "the secret storage %s computes no parameters").
-- Exceptions are DuckDB's, as for a secret lookup: `PermissionException` (the caller may not use the secret),
-  `InvalidInputException` (the input does not compute - one message for every cause; a param that is not computed;
-  a storage that provides none), `IOException` (the storage cannot reach what computes it now).
+  (`NOT_COMPUTED`: "the secret storage %s computes no parameters").
+- **No exception crosses the contract** (charter R1/R2: a type of one image is not the other's, an exception's
+  included). `Compute` returns false with `ComputeError {kind, message}`, and the consumer throws its own: `DENIED`
+  (the caller may not use the secret), `INVALID_INPUT` (the input does not compute - one message for every cause),
+  `NOT_COMPUTED` (the param is not computed, the storage provides none, or does not serve now), `UNAVAILABLE` (what
+  computes it cannot be reached now; may succeed later). A provider catches everything it raises. The message never
+  holds the input or a computed byte.
 - **From any thread, concurrently.** A consumer calls `Compute` during a scan's bind or init, on DuckDB's worker
   threads, with the statement's `ClientContext`, for several files at once (a striped backup: N files, N calls). The
   registry holds its lock only to find the provider, never across the provider's call; a provider takes no context
@@ -140,16 +148,17 @@ compute->Provide("corp", provider);   // shared_ptr<SecretComputeProvider>: virt
   registers the storage (the first ATTACH of the name), for as long as the instance lives, as DuckDB keeps the storage
   itself (it cannot remove one). A call goes to the storage the secret came from and so to that storage's service,
   with that service's login and caller; nothing crosses between them (each storage's views, caches and audit are its
-  own). A storage not serving now (DETACHed, logged off and not re-attached) refuses the call as its lookups do
-  ("%s is detached"); one re-attached to another service serves that service from then on, its cache emptied
+  own). A storage not serving now (DETACHed, logged off and not re-attached) refuses the call (`NOT_COMPUTED`, "%s is
+  detached"); one re-attached to another service serves that service from then on, its cache emptied
   (`ResetCaches`).
 - The same secret name in two services is two entries; the consumer passes the entry's `storage_mode`, and reads a
   secret by name with that storage (`GetSecretByName(name, storage)`: without one, DuckDB refuses a name two
   storages hold).
 - `Compute` runs a mint for the statement's caller exactly as a lookup does (`CallerFor`: the node, or a duckdb-acl
-  session through its grant). Its errors map to the contract's: no `use` or a refused grant → `PermissionException`;
-  `invalid_input`, a param not in `operations` → `InvalidInputException` (the service's one detail, with the secret
-  and the param - never the input); unreachable, `rate_limited`, `5xx` → `IOException`. A service without
+  session through its grant). Its errors map to the contract's kinds: no `use` or a refused grant → `DENIED`;
+  `invalid_input` → `INVALID_INPUT` (the service's one detail, with the secret and the param - never the input); a
+  param not in `operations`, a storage DETACHed → `NOT_COMPUTED`; unreachable, `rate_limited`, `5xx` →
+  `UNAVAILABLE`. A service without
   `capabilities.mint`: refused without a request.
 - It holds no tresor lock across the HTTP call; the login's token renewal is shared under the session's own lock, as
   concurrent lookups share it today. N calls are N requests in parallel (the service's rate limit is per caller and
