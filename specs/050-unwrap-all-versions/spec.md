@@ -1,6 +1,6 @@
 # Spec 050: `unwrap` for every SQL Server backup - PKCS#1 v1.5, RSA 1024, EKM keys; a service that knows no types
 
-- **Status**: draft (the EKM part waits for mssql-extension's measurement; see *Open*)
+- **Status**: accepted (EKM measured; only 2017's fixtures are open, see *Open*)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
@@ -76,8 +76,8 @@ One reading order serves both modes:
 `unwrap` is defined by the params of the secret it reads, whatever the secret's type:
 - `certificates` (`VARCHAR[]`, base64 DER) or `certificate`, and their SHA-1 thumbprints `thumbprints` or
   `thumbprint`. These are the keys it may use, as in 048.
-- For EKM: the asymmetric key's identifier and its public key. The param names are fixed after the measurement
-  (*Open*).
+- For EKM: `thumbprints` alone (the asymmetric keys' thumbprints from `sys.asymmetric_keys`), with an `azkv`
+  reference and no certificates (*EKM*).
 
 A conformance test keeps using `mssql_backup_key`, because that is the client's type, not the service's. The
 reference server also stops treating `mssql_backup_key` specially:
@@ -173,13 +173,22 @@ through `PUT`, as tresor-server does. `test_keycloak.sh` seeds `conformance_back
 
 A backup `WITH ENCRYPTION (… SERVER ASYMMETRIC KEY = k)`, and a TDE database whose protector is such a key, have
 their key wrapped by an asymmetric key held by an EKM provider. SQL Server Connector keeps it in Azure Key Vault.
-`unwrap` serves it by unwrapping in Key Vault (tresor-server's phase 2, `mint+unwrap://azkv/…`), so the key never
-leaves Key Vault.
+`unwrap` serves it by unwrapping in Key Vault (tresor-server's `mint+unwrap://azkv/<vault>/<key>`), so the key never
+leaves Key Vault, which holds it non-exportable.
 
-The key is chosen by the asymmetric key's identifier instead of a certificate's thumbprint. That needs a new
-`context` key and a param naming the identifiers a secret serves. The protocol's *Keys* rule ("the
-certificates a secret lists are the only keys it unwraps with") then admits the asymmetric keys a secret lists
-too. *Open* lists what is measured before this is final.
+Measured by mssql-extension (2026-11-28, SQL Server 2022 CU25, Connector 15.0.2000.440, Key Vault):
+- **The identifier.** The header carries a 20-byte thumbprint where a certificate's is. It equals
+  `sys.asymmetric_keys.thumbprint`, and it is not derivable from the public key: no SHA-1, SHA-256 or MD5 form of
+  any encoding matched. So the context key is `thumbprint`, as for certificates. The secret lists `thumbprints`,
+  which the operator copies from `sys.asymmetric_keys`, and no certificates.
+- **The blob.** The same 44-byte PLAINTEXTKEYBLOB, the modulus's size (256 or 384), reversed as for a certificate.
+- **The padding: RSA-OAEP with SHA-1** (Key Vault's `RSA-OAEP`). OAEP-256 and RSA1_5 fail on every blob. For a KMS
+  key, the padding is the one its provider uses: for EKM through Key Vault, OAEP-SHA1. v1.5 through Key Vault does
+  not arise.
+- **The keys for this case.** The secret's `thumbprints` and its `azkv` reference: the operator binds the two. The
+  OAEP check and the blob check confirm a result.
+- **Fixtures.** 9 vectors with their backups, which verify only against the live vault (non-exportable keys). They
+  belong to tresor-server's live test on the Azure stand, not to the reference server, which has no KMS.
 
 ### No public params
 
@@ -292,14 +301,5 @@ reaches the DuckDB process's memory.
 
 ## Open
 
-1. **EKM: what identifies the key.** mssql measures this on a Windows SQL Server with SQL Server Connector and Key
-   Vault (the Azure stand), producing fixtures for every version Connector supports:
-   - what the backup header carries for an asymmetric key: a thumbprint of the key, its name, or something else;
-   - whether the wrapped blob is the same 44-byte PLAINTEXTKEYBLOB, in the same byte order;
-   - Connector's padding: unwrapKey/decrypt on the backup's own blob under RSA-OAEP, RSA-OAEP-256 and RSA1_5.
-
-   That settles the `context` key, the identifier's param, the wrap format, and possibly v1.5 through Key Vault, which is
-   the owner's call.
-2. **The Azure stand**, a paid resource, needs the owner's go-ahead.
-3. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
+1. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
    start under Rosetta. 2017's PLAINTEXTKEYBLOB size is measured there too.

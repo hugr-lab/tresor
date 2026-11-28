@@ -316,11 +316,14 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 The first operation: it unwraps SQL Server's backup and TDE keys. It is defined by the params of the
 secret it reads, whatever the secret's type:
 
-- **The certificates**: `certificates` (`VARCHAR[]`, base64 DER) or `certificate`, and their
-  thumbprints - the SHA-1 of the DER, hex, compared case-insensitively - computed by the service or
-  given as `thumbprints` / `thumbprint`. They are the only keys the operation unwraps with: a key
-  whose public key is not one of theirs is never used. One secret serves every certificate it lists,
-  so a rotation (a new certificate) adds one to the secret.
+- **The keys**: the certificates the secret lists, `certificates` (`VARCHAR[]`, base64 DER) or
+  `certificate`, whose thumbprints are the SHA-1 of the DER (hex, compared case-insensitively). They
+  are the only keys the operation unwraps with: a key whose public key is not one of theirs is never
+  used. For a key a key management service holds non-exportable (SQL Server's EKM `ASYMMETRIC KEY`
+  in Azure Key Vault), the secret lists the keys' thumbprints as SQL Server shows them
+  (`thumbprints`, from `sys.asymmetric_keys`) instead of certificates, and the service decrypts in
+  the KMS with the padding its provider uses (Key Vault's EKM: RSA-OAEP with SHA-1). One secret
+  serves every key it lists, so a rotation adds one to the secret.
 - **Input**: the wrapped key as SQL Server stores it in the backup - CryptoAPI's little-endian byte
   order, the modulus's size (128-512 bytes, keys of 1024-4096 bits). The service reverses the bytes
   before it decrypts; an input of another size than the chosen key's modulus is `invalid_input`.
