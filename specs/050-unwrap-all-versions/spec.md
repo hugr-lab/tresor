@@ -27,6 +27,36 @@ served), a vault reference, or a KMS key.
 
 ## Design
 
+### The flow, agreed with the owner (2026-11-28)
+
+One reading order serves both modes:
+1. The administrator writes the key and the secrets once, with grants of `use` on the backup secrets only:
+   - mode A: a `tresor_unwrap_key` secret, plus backup secrets with `UNWRAP 'mint+unwrap://key/<name>'`;
+   - mode B: backup secrets with `private_key` and `password`, as a value or a `ref+` reference.
+2. mssql reads the backup's header: the certificate's thumbprint and the wrapped key.
+3. mssql takes the `mssql_backup_key` secrets whose scope matches the path, longest first. It fetches each one by
+   name and takes the first whose certificates hold the thumbprint. The fetched secret is one of three kinds:
+   - **`unwrap = 'computed'`** (mode A): steps 4-6;
+   - **no marker, with `private_key`** (mode B): mssql unwraps locally (OAEP, then v1.5 with implicit rejection),
+     having checked that the key is the certificate's. A `ref+` in the service is resolved when the material is
+     served, so tresor and mssql see the key either way;
+   - **neither**: refused, naming the secret.
+4. mssql asks `secret_compute` for the secret's storage, the secret, `unwrap`, the wrapped key and
+   `context.thumbprint`. tresor:
+   - checks that a statement is running, the param is in `operations`, `capabilities.mint` and the input's size;
+   - checks its cache;
+   - sends `POST /v1/secrets/{name}/mint` as the caller (under a duckdb-acl session, the server with the user's
+     grants).
+5. The service:
+   1. checks `use` and finds the certificate by thumbprint, or tries them all;
+   2. takes the private key from the `tresor_unwrap_key` secret or its `ref+`, or decrypts in the KMS;
+   3. reverses the bytes and decrypts: OAEP, then v1.5 with implicit rejection (OAEP only in a KMS);
+   4. checks the PLAINTEXTKEYBLOB;
+   5. answers `200 {value}`, or one `422`;
+   6. audits the call, never the input or the value.
+6. tresor hands mssql the 44 bytes in a wiped buffer. mssql takes the content key and reads the backup: one mint per
+   key layer per open.
+
 ### `unwrap`, type-neutral
 
 `unwrap` is defined by the params of the secret it reads, whatever the secret's type:
