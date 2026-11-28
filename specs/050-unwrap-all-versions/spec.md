@@ -34,8 +34,9 @@ One reading order serves both modes:
    - mode A: a `tresor_unwrap_key` secret, plus backup secrets with `UNWRAP 'mint+unwrap://key/<name>'`;
    - mode B: backup secrets with `private_key` and `password`, as a value or a `ref+` reference.
 2. mssql reads the backup's header: the certificate's thumbprint and the wrapped key.
-3. mssql takes the `mssql_backup_key` secrets whose scope matches the path, longest first. It fetches each one by
-   name and takes the first whose certificates hold the thumbprint. The fetched secret is one of three kinds:
+3. mssql takes the `mssql_backup_key` secrets of the longest scope that matches the path, and only those: a
+   shorter scope's are never fetched, as in DuckDB's own lookup (087 D3). It fetches each by name and takes the one
+   whose certificates hold the thumbprint. A file that none of them holds is refused. The fetched secret is one of three kinds:
    - **`unwrap = 'computed'`** (mode A): steps 4-6;
    - **no marker, with `private_key`** (mode B): mssql unwraps locally (OAEP, then v1.5 with implicit rejection),
      having checked that the key is the certificate's. A `ref+` in the service is resolved when the material is
@@ -169,7 +170,8 @@ too. *Open* lists what is measured before this is final.
 decision. They were never released (0.2.0 was withdrawn).
 
 A consumer chooses by scope and checks each candidate:
-1. It takes the secrets whose scope matches the backup's path, longest first, as DuckDB's own lookup does.
+1. It takes the secrets of the longest scope that matches the backup's path, and only those, as DuckDB's own
+   lookup does.
 2. It fetches each one by name.
 3. It checks the thumbprints or certificates in the fetched material, and takes the first that holds the backup's
    certificate.
