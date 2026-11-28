@@ -273,11 +273,12 @@ KEYS [...])`: the PEMs then pass through the administrator's DuckDB once, as any
   anyone allowed to create a secret could compute with a key they cannot manage.
 - **The certificates** a secret lists (`certificates`, and `certificate`: base64 DER or PEM, a
   `VARCHAR` or a `VARCHAR[]`) choose the keys: of the key secret's keys, only one whose public key is
-  a certificate's is ever used. At PUT a secret with an operation must list at least one
-  certificate, and its `thumbprints` (`thumbprint`), when given, must be its certificates' SHA-1
-  thumbprints in their order (any case). Whether a key serves each certificate is not checked at
-  PUT: an unwrap that no key serves is `422 invalid_input`. A key secret dropped later, or one whose
-  keys no longer load, makes the mint `500 service_error`.
+  a certificate's is ever used, and the thumbprint a mint names is matched against the SHA-1 of
+  each certificate's DER (stored `thumbprints` / `thumbprint` are the consumer's, not read). The
+  service checks the values of its own types only, so none of this is checked at PUT: a secret with
+  no certificate, one that does not parse, or one no key serves is written, and its unwrap is
+  `422 invalid_input`, at the same cost as any. A key secret dropped later, or one whose keys no
+  longer load, makes the mint `500 service_error`.
 - **The material** serves the parameter as stored (`"unwrap": "mint+unwrap://key/sql_backup"`),
   never resolved, with the redact keys as written; generated parameters are resolved as always. An
   operation does not make a secret `dynamic`. A descriptor carries no parameters.

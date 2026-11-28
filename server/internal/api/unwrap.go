@@ -270,50 +270,36 @@ func certificateDER(text string) ([]byte, error) {
 	return der, nil
 }
 
-// certificateParams are where a secret names its certificates, each with its thumbprints' param.
-var certificateParams = [][2]string{{"certificate", "thumbprint"}, {"certificates", "thumbprints"}}
-
-// certificatesIn reads one param's certificates, in its order (none: the param is absent).
-func certificatesIn(params map[string]json.RawMessage, name string) ([]*x509.Certificate, error) {
-	raw, ok := params[name]
-	if !ok {
-		return nil, nil
-	}
-	texts, err := paramTexts(raw)
-	if err != nil {
-		return nil, fmt.Errorf("parameter %q %v", name, err)
-	}
-	out := make([]*x509.Certificate, 0, len(texts))
-	for _, text := range texts {
-		der, err := certificateDER(text)
-		if err != nil {
-			return nil, fmt.Errorf("parameter %q %v", name, err)
-		}
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, fmt.Errorf("parameter %q holds a certificate that does not parse", name)
-		}
-		out = append(out, cert)
-	}
-	return out, nil
-}
-
-// secretCertificates are the certificates a secret names (certificate, certificates), each once: the only keys
-// its operations use.
-func secretCertificates(params map[string]json.RawMessage) ([]*x509.Certificate, error) {
+// secretCertificates are the certificates a secret names (certificate, certificates: a VARCHAR or a VARCHAR[], each
+// base64 DER or a PEM), each once, in order: the only keys its operations use. They are read at the mint, never
+// checked at write (a service checks only its own types' values): what does not parse is no certificate, and an
+// unwrap that none serves is the one invalid_input.
+func secretCertificates(params map[string]json.RawMessage) []*x509.Certificate {
 	var out []*x509.Certificate
-	for _, pair := range certificateParams {
-		certs, err := certificatesIn(params, pair[0])
-		if err != nil {
-			return nil, err
+	for _, name := range []string{"certificate", "certificates"} {
+		raw, ok := params[name]
+		if !ok {
+			continue
 		}
-		for _, cert := range certs {
+		texts, err := paramTexts(raw)
+		if err != nil {
+			continue
+		}
+		for _, text := range texts {
+			der, err := certificateDER(text)
+			if err != nil {
+				continue
+			}
+			cert, err := x509.ParseCertificate(der)
+			if err != nil {
+				continue
+			}
 			if !slices.ContainsFunc(out, func(c *x509.Certificate) bool { return bytes.Equal(c.Raw, cert.Raw) }) {
 				out = append(out, cert)
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // thumbprint is a certificate's, as SQL Server shows it: the upper-case hex SHA-1 of its DER.
@@ -377,28 +363,18 @@ func unwrapKeysFor(keys []*rsa.PrivateKey, certs []*x509.Certificate) []unwrapKe
 	return out
 }
 
-// validOperations checks a write's operations (specs/048, 050): each a reference to a tresor_unwrap_key secret the
-// writer holds `update` on (as the permissions compute it for this caller: a key secret it cannot manage is not its
-// to compute with); the secret's certificates named; its thumbprints, when given, its certificates', in their
-// order. Whether the certificates match the key secret's keys is not checked here: a value is never refused by its
-// content, and an unwrap no key serves is the mint's invalid_input. The refusal names params, never values.
+// validOperations checks a write's operations (specs/048, 050): each a mint+unwrap://key/<name> reference (the
+// service's own syntax) to a tresor_unwrap_key secret the writer holds `update` on (as the permissions compute it for
+// this caller: a key secret it cannot manage is not its to compute with). Nothing else of the secret's values is
+// checked - its certificates and thumbprints are its type's, not the service's: an unwrap they do not serve is the
+// mint's invalid_input. The refusal names params, never values.
 func (s *Server) validOperations(c *auth.Caller, params map[string]json.RawMessage) error {
 	ops := operationsOf(params)
-	if len(ops) == 0 {
-		return nil
-	}
 	keys := make([]string, 0, len(ops))
 	for key := range ops {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	certs, err := secretCertificates(params)
-	if err != nil {
-		return err
-	}
-	if len(certs) == 0 {
-		return errors.New("a secret with an operation names its certificates (certificates, or certificate)")
-	}
 	for _, key := range keys {
 		name, err := parseUnwrapRef(ops[key])
 		if err != nil {
@@ -415,25 +391,6 @@ func (s *Server) validOperations(c *auth.Caller, params map[string]json.RawMessa
 		if !slices.Contains(verbs, "update") {
 			return fmt.Errorf("parameter %q: the writer does not hold update on the %s secret %q", key,
 				unwrapKeyType, name)
-		}
-	}
-	for _, pair := range certificateParams {
-		raw, ok := params[pair[1]]
-		if !ok {
-			continue
-		}
-		tps, err := paramTexts(raw)
-		if err != nil {
-			return fmt.Errorf("parameter %q %v", pair[1], err)
-		}
-		certs, _ := certificatesIn(params, pair[0])
-		if len(tps) != len(certs) {
-			return fmt.Errorf("parameter %q lists the thumbprint of each of %q, in its order", pair[1], pair[0])
-		}
-		for i, cert := range certs {
-			if !strings.EqualFold(strings.TrimSpace(tps[i]), thumbprint(cert.Raw)) {
-				return fmt.Errorf("parameter %q: its %d. is not the thumbprint of %q's certificate", pair[1], i+1, pair[0])
-			}
 		}
 	}
 	return nil
@@ -513,12 +470,6 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusInternalServerError, "service_error", "the operation cannot be served")
 		return
 	}
-	certs, err := secretCertificates(sec.Params)
-	if err != nil {
-		audit.outcome, audit.reason = "error", "the secret's certificates do not parse"
-		problem(w, http.StatusInternalServerError, "service_error", "the operation cannot be served")
-		return
-	}
 	// the key secret: gone, replaced by another type, or holding keys that no longer load - an operator's
 	ksec, err := s.store.Get(name)
 	var all []*rsa.PrivateKey
@@ -532,7 +483,8 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusInternalServerError, "service_error", "the operation's key is not available")
 		return
 	}
-	value, reason := unwrap(unwrapKeysFor(all, certs), all, req.Input, req.Context, &audit)
+	// the secret's certificates choose the keys; none that parses, or none a key serves, is the one invalid_input
+	value, reason := unwrap(unwrapKeysFor(all, secretCertificates(sec.Params)), all, req.Input, req.Context, &audit)
 	if value == nil {
 		audit.outcome, audit.reason = "invalid_input", reason
 		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
