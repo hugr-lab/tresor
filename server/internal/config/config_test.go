@@ -1,8 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -94,52 +92,17 @@ func TestCORSOrigins(t *testing.T) {
 	}
 }
 
-// specs/048: unwrap_keys - PEM files read at load, a path or a list; public_params by type
-func TestUnwrapKeys(t *testing.T) {
-	data := "../../../test/data/mint/"
-	cfg, err := Parse([]byte(good + "unwrap_keys:\n  one: " + data + "rsa2048.key.pem\n  two: [" + data +
-		"sample_enc_cert.key.pem, " + data + "sample_tde_cert.key.pem]\n"))
-	if err != nil || len(cfg.Unwrap["one"]) != 1 || len(cfg.Unwrap["two"]) != 2 {
-		t.Fatalf("a path, a list: %v", err)
-	}
-	dir := t.TempDir()
-	write := func(name, content string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	cert, _ := os.ReadFile(data + "rsa2048.cert.pem")
-	key, _ := os.ReadFile(data + "rsa2048.key.pem")
-	both := write("both.pem", string(cert)+string(key))
-	if cfg, err := Parse([]byte(good + "unwrap_keys: {both: " + both + "}\n")); err != nil || len(cfg.Unwrap["both"]) != 1 {
-		t.Fatalf("a certificate beside its key: %v", err)
-	}
-	for name, file := range map[string]string{
-		"missing":      filepath.Join(dir, "nope.pem"),
-		"no key":       write("cert.pem", string(cert)),
-		"not PEM":      write("junk.pem", "junk"),
-		"encrypted":    write("enc.pem", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n"),
-		"a broken key": write("broken.pem", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"),
+// specs/050: unwrap_keys and public_params are gone - a config that still has either is refused by name, even empty
+func TestUnwrapKeysGone(t *testing.T) {
+	for key, docs := range map[string][]string{
+		"unwrap_keys":   {"unwrap_keys:\n  sql_backup: [keys/a.pem]\n", "unwrap_keys: {}\n", "unwrap_keys:\n"},
+		"public_params": {"public_params:\n  mssql_backup_key: [certificates]\n", "public_params: {}\n", "public_params:\n"},
 	} {
-		_, err := Parse([]byte(good + "unwrap_keys: {k: " + file + "}\n"))
-		if err == nil || !strings.Contains(err.Error(), "unwrap_keys.k") {
-			t.Errorf("%s: %v", name, err)
+		for _, doc := range docs {
+			_, err := Parse([]byte(good + doc))
+			if err == nil || !strings.Contains(err.Error(), key+" is gone") {
+				t.Errorf("%q: %v", doc, err)
+			}
 		}
-		if err != nil && strings.Contains(err.Error(), "AAAA") {
-			t.Errorf("%s: the error quotes the key", name)
-		}
-	}
-	if _, err := Parse([]byte(good + "unwrap_keys: {\"a/b\": " + data + "rsa2048.key.pem}\n")); err == nil {
-		t.Fatal("a name with a slash")
-	}
-	cfg, err = Parse([]byte(good + "public_params: {Postgres: [host]}\n"))
-	if err != nil || len(cfg.PublicParamsOf("postgres")) != 1 || len(cfg.PublicParamsOf("mssql_backup_key")) != 4 ||
-		cfg.PublicParamsOf("s3") != nil {
-		t.Fatalf("public_params: %v", err)
-	}
-	if _, err := Parse([]byte(good + "public_params: {postgres: [host, host]}\n")); err == nil {
-		t.Fatal("a param twice")
 	}
 }

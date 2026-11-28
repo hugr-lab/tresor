@@ -318,6 +318,9 @@ func (s *Server) verbs(c *auth.Caller, sec *store.Secret) []string {
 // from before specs/009 (to a subject: or a client:, or of other verbs) gives nothing: it is reported at
 // start and ignored.
 func usable(sec *store.Secret, principals []string) bool {
+	if ownType(sec.Type) {
+		return false // a service's own type is never used by anyone (specs/050)
+	}
 	for _, g := range sec.Grants {
 		if roleOrGroup(g.Principal) && slices.Contains(g.Verbs, "use") && slices.Contains(principals, g.Principal) {
 			return true
@@ -361,7 +364,7 @@ func (s *Server) describe(r *http.Request, sec *store.Secret, verbs []string) ma
 	if _, kind := s.of(r); kind == "variable" {
 		return variableDescriptor(sec, verbs)
 	}
-	return s.secretDescriptor(sec, verbs)
+	return descriptor(sec, verbs)
 }
 
 // visible fetches a secret (or a variable) the caller holds any verb on (under a grant: the actor's use, an
@@ -409,7 +412,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"issuers":  issuers,
 		"capabilities": map[string]bool{
 			"write": true, "annotate": true, "dynamic": true, "delegation": true, "variables": true,
-			"mint": len(s.cfg.Unwrap) > 0, // computed parameters (specs/048): with a key to compute them by
+			"mint": true, // computed parameters (specs/048, 050): the keys are tresor_unwrap_key secrets
 		},
 	})
 }
@@ -486,11 +489,11 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	typ := r.URL.Query().Get("type")
 	out := []map[string]any{}
 	for _, sec := range s.store.List() {
-		if typ != "" && !strings.EqualFold(sec.Type, typ) {
-			continue
+		if (typ != "" && !strings.EqualFold(sec.Type, typ)) || ownType(sec.Type) {
+			continue // a service's own type is never listed (specs/050), not even asked for by ?type=
 		}
 		if verbs := s.verbs(c, sec); len(verbs) > 0 {
-			out = append(out, s.secretDescriptor(sec, verbs))
+			out = append(out, descriptor(sec, verbs))
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -502,11 +505,16 @@ func (s *Server) getSecret(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if ownType(sec.Type) {
+		// a service's own type (specs/050): its material is never served - the answer for a missing secret
+		problem(w, http.StatusNotFound, "not_found", fmt.Sprintf("no secret %q", sec.Name))
+		return
+	}
 	if !slices.Contains(verbs, "use") {
 		s.refuse(w, c, "use")
 		return
 	}
-	body := s.secretDescriptor(sec, verbs)
+	body := descriptor(sec, verbs)
 	// generated parameters (specs/010, 029): made for the effective caller - the caller's own, or under a
 	// grant the grant's user's
 	params, redact, expires, refusal := s.material(r, c, sec)
@@ -516,9 +524,6 @@ func (s *Server) getSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	body["params"] = params
 	body["redact_keys"] = redact
-	if ops := operationNames(sec.Params); len(ops) > 0 {
-		body["operations"] = ops // computed parameters (specs/048): served by the mint only
-	}
 	body["expires_at"] = nil
 	if !expires.IsZero() {
 		body["expires_at"] = expires.UTC().Format(time.RFC3339)
@@ -624,14 +629,14 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
 		return
 	}
-	// operations (specs/048): each a configured key's, the secret's certificates its; never the marker stored back.
-	// The stored secret is read for its operations only, and only one the caller sees (a refusal must not tell an
-	// invisible secret's params); a replace that races another write is checked against what was read
-	current, err := s.store.Get(name)
-	if err != nil || len(s.verbs(c, current)) == 0 {
-		current = nil
+	// a service's own type (specs/050): a tresor_unwrap_key's keys, RSA of 1024-4096 bits
+	if err := validOwnType(nil, body.Type, body.Params); err != nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
+		return
 	}
-	if err := s.validOperations(current, body.Type, body.Params); err != nil {
+	// operations (specs/048, 050): each a tresor_unwrap_key secret the writer holds update on - checked for an
+	// admin only: anyone else is refused the write itself (403, by upsert), whatever it references
+	if err := s.validOperations(c, body.Params); err != nil && s.isAdmin(c) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
 		return
 	}
@@ -642,20 +647,26 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 			RedactKeys: body.RedactKeys, Comment: deref(body.Comment), Owner: c.Owner(),
 			CreatedAt: now, UpdatedAt: now, Version: 1,
 		}
-	}, func(next *store.Secret) {
+	}, func(next *store.Secret) error {
+		// a replace keeps a secret of the service's own type one, and any other none
+		if err := validOwnType(next, body.Type, body.Params); err != nil {
+			return err
+		}
 		next.Type, next.Provider, next.Scope = body.Type, body.Provider, body.Scope
 		next.Params, next.RedactKeys = body.Params, body.RedactKeys
 		if body.Comment != nil {
 			next.Comment = *body.Comment
 		}
+		return nil
 	})
 }
 
 // upsert is a PUT of a secret or a variable (specs/005, 018): created under the caller's `create`, or
 // replaced under its `update`, as the preconditions allow. If-None-Match: "*" (CREATE) fails on any existing
-// entry; with an ETag, on that version only. created builds a new entry; change applies the body to a copy.
+// entry; with an ETag, on that version only. created builds a new entry; change applies the body to a copy, or
+// refuses it (422 invalid_secret, after the permission and the preconditions).
 func (s *Server) upsert(w http.ResponseWriter, r *http.Request, name string, created func() *store.Secret,
-	change func(next *store.Secret)) {
+	change func(next *store.Secret) error) {
 	c := callerOf(r)
 	ns, kind := s.of(r)
 	ifNoneMatch := strings.TrimSpace(r.Header.Get("If-None-Match"))
@@ -710,7 +721,10 @@ func (s *Server) upsert(w http.ResponseWriter, r *http.Request, name string, cre
 			return nil, errors.New("refused")
 		}
 		next := *current
-		change(&next)
+		if err := change(&next); err != nil {
+			refused = &refusal{http.StatusUnprocessableEntity, "invalid_secret", err.Error()}
+			return nil, errors.New("refused")
+		}
 		next.UpdatedAt = now
 		next.Version++
 		return &next, nil
@@ -850,6 +864,11 @@ func (s *Server) putGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved, ok := s.mutate(w, r, "grant", func(current *store.Secret) (*store.Secret, error) {
+		// a service's own type is never granted (specs/050)
+		if ownType(current.Type) {
+			return nil, fmt.Errorf("%w: a %s secret is never granted: the service reads it itself", errInvalid,
+				unwrapKeyType)
+		}
 		// a grant gives `use` to a role or a group (specs/009): never one user, never a management verb
 		role, isRole := strings.CutPrefix(body.Principal, "role:")
 		group, isGroup := strings.CutPrefix(body.Principal, "group:")

@@ -39,7 +39,7 @@ func newFixtureWith(t *testing.T, basePath string, withExchange bool) *fixture {
 	return newFixtureConfig(t, basePath, withExchange, "")
 }
 
-// newFixtureConfig: extra is YAML appended to the configuration (top-level keys: unwrap_keys, public_params).
+// newFixtureConfig: extra is YAML appended to the configuration (top-level keys).
 func newFixtureConfig(t *testing.T, basePath string, withExchange bool, extra string) *fixture {
 	t.Helper()
 	idp := testidp.New(t)
@@ -67,6 +67,7 @@ policy:
   actors:
     - {principal: client:node, verbs: [use]}
     - {principal: client:admin-node, verbs: [use, create, update, delete, annotate, grant]}
+    - {principal: client:create-node, verbs: [create, annotate]}
     - {principal: client:other-node, verbs: [use]}
     - {principal: client:pinned, issuer: https://elsewhere.example, verbs: [use]}
 ` + extra))

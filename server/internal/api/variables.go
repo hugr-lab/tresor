@@ -94,10 +94,11 @@ func (s *Server) putVariable(w http.ResponseWriter, r *http.Request) {
 			Type: "variable", Params: map[string]json.RawMessage{"value": value}, Comment: deref(body.Comment),
 			Owner: c.Owner(), CreatedAt: now, UpdatedAt: now, Version: 1,
 		}
-	}, func(next *store.Secret) {
+	}, func(next *store.Secret) error {
 		next.Params = map[string]json.RawMessage{"value": value}
 		if body.Comment != nil {
 			next.Comment = *body.Comment
 		}
+		return nil
 	})
 }
