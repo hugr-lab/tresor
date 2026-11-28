@@ -1,6 +1,6 @@
 # Spec 048: a computed parameter - a value the secrets service computes from the caller's bytes (a backup key's unwrap)
 
-- **Status**: draft
+- **Status**: implemented (2026-11-28; with duckdb-ext-common v0.17.0)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28, through mssql-extension's spec 087 follow-up): an `mssql_backup_key`'s private
@@ -273,6 +273,24 @@ duckdb-acl need not move for hugr-node's header check. mssql-extension takes the
   `test/data/mint/`; the blob as the backup stores it, before the reversal. A secret of two certificates: either
   backup unwrapped, with its thumbprint and without.
 - Also on DuckDB's HTTP client (`TRESOR_HTTP_CLIENT=duckdb`).
+
+## As implemented
+
+- **Client** (`src/tresor_mint.cpp`, `tresor_storage.cpp`): a secret not listed for the caller is `NOT_COMPUTED`, one
+  listed without `use` `DENIED`; a 401 after the retry (the renewed login refused) `DENIED`; `502`/`504` beside
+  `503` `UNAVAILABLE`; a value that is not base64, empty or over 512 bytes `FAILED`; an input over 64 KiB
+  `INVALID_INPUT` without a request. Listed entries that carry public params go through their type's deserializer
+  (specs/032), so a consumer reads them as its own class; those without stay key-value secrets.
+- **The registry's** `Compute` treats a provider's success with an empty value as `FAILED` (spec 020's review).
+- **Tests**: `test/sql/attach/mint.test`, `mint_consumer.test`, `mint_mismatch.test`, `mint_sessions.test` (the fake's
+  `mint`, `mint2`, `nomint`, `actmint` realms); `test/extension/compute_consumer`; `test/sql/conformance/mint.test`
+  against the reference server (`TRESOR_CONFORMANCE_MINT*`, `scripts/ci/test_keycloak.sh`).
+- **Reference server** (`server/internal/api/unwrap.go`): `unwrap_keys` in its configuration (PEM files by name,
+  several keys under one name for a rotated certificate) and `mint+unwrap://key/<name>`; `public_params` by type
+  (`mssql_backup_key`'s `certificates`, `thumbprints` and their singulars built in). Without a thumbprint it tries
+  each of the secret's keys; every failure costs the same decryptions (a decoy). A write storing `computed` as
+  `unwrap`, as any param of an `mssql_backup_key`, or as a param the stored secret serves by an operation is `422`
+  (on a create there is no stored operation to compare with). No `cache_ttl`, no rate limit.
 
 ## Alternatives considered
 

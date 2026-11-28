@@ -1,0 +1,125 @@
+# name: test/sql/conformance/mint.test
+# description: duckdb-secrets/1 conformance - computed parameters, the unwrap operation (specs/048)
+# group: [conformance]
+
+# computed params are optional: set TRESOR_CONFORMANCE_MINT for a service that serves them (capabilities.mint).
+# The service holds, of type mssql_backup_key with unwrap computed: TRESOR_CONFORMANCE_MINT_SECRET (one certificate,
+# whose SHA-1 thumbprint is TRESOR_CONFORMANCE_MINT_THUMBPRINT), TRESOR_CONFORMANCE_MINT_PAIR (that one and the one
+# of TRESOR_CONFORMANCE_MINT_THUMBPRINT2), both usable by the conformance client, and TRESOR_CONFORMANCE_MINT_NOUSE,
+# which it sees but may not use. _INPUT / _VALUE (and _INPUT2 / _VALUE2) are a wrapped key as the backup stores it
+# and its PLAINTEXTKEYBLOB, in hex (scripts/ci/test_keycloak.sh: mssql-extension's vectors, test/data/mint).
+require-env TRESOR_CONFORMANCE_MINT
+
+require-env TRESOR_CONFORMANCE_MINT_SECRET
+
+require-env TRESOR_CONFORMANCE_MINT_PAIR
+
+require-env TRESOR_CONFORMANCE_MINT_NOUSE
+
+require-env TRESOR_CONFORMANCE_MINT_THUMBPRINT
+
+require-env TRESOR_CONFORMANCE_MINT_INPUT
+
+require-env TRESOR_CONFORMANCE_MINT_VALUE
+
+require-env TRESOR_CONFORMANCE_MINT_THUMBPRINT2
+
+require-env TRESOR_CONFORMANCE_MINT_INPUT2
+
+require-env TRESOR_CONFORMANCE_MINT_VALUE2
+
+require-env TRESOR_CONFORMANCE_HOST
+
+require-env TRESOR_CONFORMANCE_INSECURE
+
+require-env TRESOR_CONFORMANCE_ISSUER
+
+require-env TRESOR_CONFORMANCE_CLIENT_ID
+
+require-env TRESOR_CONFORMANCE_CLIENT_SECRET
+
+require httpfs
+
+statement ok
+LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET conformance_login (TYPE tresor, SCOPE 'tresor:{TRESOR_CONFORMANCE_HOST}',
+    FLOW 'client_credentials', CLIENT_ID '{TRESOR_CONFORMANCE_CLIENT_ID}',
+    CLIENT_SECRET '{TRESOR_CONFORMANCE_CLIENT_SECRET}', ISSUER '{TRESOR_CONFORMANCE_ISSUER}');
+
+statement ok
+ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS svc (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE});
+
+# the material declares the operation: the secret holds the marker, never a key
+query I
+SELECT tresor_secret_param('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap');
+----
+VARCHAR computed
+
+# the descriptor shows the public params to a caller with use - and none to one without
+query I
+SELECT contains(upper(public['thumbprints']), upper('{TRESOR_CONFORMANCE_MINT_THUMBPRINT}'))
+FROM svc.secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_SECRET}';
+----
+true
+
+query I
+SELECT cardinality(public) FROM svc.secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_NOUSE}';
+----
+0
+
+# the unwrap of a known vector, with its thumbprint and without (one certificate: the service may try its key)
+query I
+SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT}'),
+    MAP {'thumbprint': '{TRESOR_CONFORMANCE_MINT_THUMBPRINT}'})) = upper('{TRESOR_CONFORMANCE_MINT_VALUE}');
+----
+true
+
+query I
+SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT}')))
+    = upper('{TRESOR_CONFORMANCE_MINT_VALUE}');
+----
+true
+
+# the thumbprint compares case-insensitively
+query I
+SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT}'),
+    MAP {'thumbprint': lower('{TRESOR_CONFORMANCE_MINT_THUMBPRINT}')})) = upper('{TRESOR_CONFORMANCE_MINT_VALUE}');
+----
+true
+
+# one secret of two certificates: either backup, by its thumbprint
+query II
+SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_PAIR}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT}'),
+           MAP {'thumbprint': '{TRESOR_CONFORMANCE_MINT_THUMBPRINT}'})) = upper('{TRESOR_CONFORMANCE_MINT_VALUE}'),
+       hex(svc.mint('{TRESOR_CONFORMANCE_MINT_PAIR}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT2}'),
+           MAP {'thumbprint': '{TRESOR_CONFORMANCE_MINT_THUMBPRINT2}'})) = upper('{TRESOR_CONFORMANCE_MINT_VALUE2}');
+----
+true	true
+
+# an input that does not compute and an unknown thumbprint: the same answer
+statement error
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap', unhex('00112233'),
+    MAP {'thumbprint': '{TRESOR_CONFORMANCE_MINT_THUMBPRINT}'});
+----
+<REGEX>:.*Invalid Input Error.*invalid_input.*
+
+statement error
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT}'),
+    MAP {'thumbprint': '0000000000000000000000000000000000000000'});
+----
+<REGEX>:.*Invalid Input Error.*invalid_input.*
+
+# the other certificate's backup under a secret that does not hold it: the same answer again
+statement error
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT2}'),
+    MAP {'thumbprint': '{TRESOR_CONFORMANCE_MINT_THUMBPRINT}'});
+----
+<REGEX>:.*Invalid Input Error.*invalid_input.*
+
+# a caller without use
+statement error
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_NOUSE}', 'unwrap', unhex('{TRESOR_CONFORMANCE_MINT_INPUT}'));
+----
+<REGEX>:.*Permission Error.*

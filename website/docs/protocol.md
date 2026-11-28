@@ -198,8 +198,8 @@ chooses among secrets by without fetching material (a key's certificates and the
 
 - A service puts `public` only on a descriptor whose `permissions` hold `use`: a consumer that
   chooses by it must be able to read and compute the secret it chose.
-- It MUST NOT put there a key it lists in `redact_keys`, generates, or serves by an operation. The
-  same values are in the material.
+- It MUST NOT put there a key it lists in `redact_keys`, generates, or serves by an operation
+  (keys compared case-insensitively). The same values are in the material.
 - Which parameters are public is the service's configuration (tresor-server: by the secret's type).
 
 ### Material
@@ -289,7 +289,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   wrong size, an unknown thumbprint, a wrong key, bad padding, a result that is not a
   PLAINTEXTKEYBLOB). The status and the detail MUST NOT tell the causes apart nor say at which step
   it failed, and a computed byte is never echoed. A service SHOULD NOT let the time of the answer
-  tell them apart either (a key management service's own latency is outside its control).
+  tell them apart either (a key management service's own latency is outside its control). A body
+  that is not such an object (no `param`, an `input` that is not a string) is `422 invalid_input`
+  too.
 - **Not cached, unless the service says so.** A client computes each use with a request, so a
   revoked grant fails the next mint. `cache_ttl` (seconds) lets a client reuse the value for the
   same caller, secret version, param, input and context for at most that long; absent or `0`, it

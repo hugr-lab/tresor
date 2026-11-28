@@ -22,7 +22,7 @@ ATTACH prefix works).
   | --- | --- | --- |
   | duckdb | submodule `duckdb/` | tag `v2.0.0` (d54cbbe), commit = duckdb-acl's |
   | extension-ci-tools | submodule `extension-ci-tools/` | `main`, commit = duckdb-acl's |
-  | duckdb-ext-common | submodule `duckdb-ext-common/` | tag `v0.16.0` (keychain/ specs/012, service identities specs/013, the OIDC core's pluggable transport specs/020, its CA bundle specs/030, PKCE on the device flow specs/040, no built-in client in wasm specs/042, a client assertion's type specs/046); `oidc_core.hpp` changed in v0.16.0, so duckdb-acl must take the same tag before hugr-node builds both (its header check compares the shared `oidc/include/*` byte for byte) - acl took it in #293 (670d50f, spec 161) - `acl_checkout.sh` checks the contract stamps match |
+  | duckdb-ext-common | submodule `duckdb-ext-common/` | tag `v0.17.0` (keychain/ specs/012, service identities specs/013, the OIDC core's pluggable transport specs/020, its CA bundle specs/030, PKCE on the device flow specs/040, no built-in client in wasm specs/042, a client assertion's type specs/046, `contracts/secret_compute.hpp` specs/048 - tresor provides it; `oidc/` unchanged since v0.16.0); `oidc_core.hpp` changed in v0.16.0, so duckdb-acl must take the same tag before hugr-node builds both (its header check compares the shared `oidc/include/*` byte for byte) - acl took it in #293 (670d50f, spec 161) - `acl_checkout.sh` checks the contract stamps match |
   | distribution | `.github/workflows/distribution.yml` | `@main`, `duckdb_version: v2.0.0` |
   | duckdb-acl (tests only) | `ACL_COMMIT` in `scripts/ci/acl_checkout.sh` | a duckdb-acl commit whose duckdb is ours |
 
@@ -52,6 +52,8 @@ test/fake/                  # fake duckdb-secrets service + IdP (Python stdlib) 
 test/extension/acl_stub/    # test-only extension: duckdb-acl's side of acl_connection.hpp (specs/008)
 test/extension/tresor_embedder/  # test-only extension that builds tresor in, as hugr-node does (specs/024)
 test/extension/typed_secret_stub/  # test-only extension: secret types of their own classes, as bigquery's (specs/032)
+test/extension/compute_consumer/   # test-only extension: a secret_compute consumer that knows nothing of tresor (specs/048)
+test/data/mint/             # mssql-extension's public unwrap vectors, test-only keys (specs/048, the reference server)
 test/wasm/                  # the wasm build in DuckDB-wasm's shell, in Chromium (shell.mjs, playwright; specs/042)
 test/acl/actor.sql          # the actor against real duckdb-acl (test_keycloak.sh, TRESOR_ACL_EXTENSION)
 test/keycloak/browser.py    # fills Keycloak's login form: the person's browser in the Keycloak tests

@@ -79,7 +79,7 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wa
 STATIC_TOKENS = {"static-token": {"subject": "client:static", "roles": [], "create": False}}
 SVID_USES = {}  # specs/047: a JWT-SVID taken as the bearer -> how often whoami took it
 REALMS = {"", "multi", "wrong", "expiring", "revoking", "noflows", "broken", "nolist", "acting", "shifty", "picky",
-          "second", "auth0", "novars", "consumers", "mint", "mint2", "nomint"}
+          "second", "auth0", "novars", "consumers", "mint", "mint2", "nomint", "actmint"}
 ISSUERS = {"idp", "idp2", "idp-revoking"}
 FIRST_USES = 2  # expiring/revoking: how many whoami calls a token as first issued survives
 
@@ -325,6 +325,7 @@ NODE_TOKENS = {
     "node-token-erin": {"subject": "erin", "roles": ["role:analysts"], "create": []},  # a grant living 1 s
     "node-token-slow": {"subject": "alice", "roles": ["role:analysts"], "create": []},  # exchanged after 3 s
     "node-token-mallory": {"subject": "mallory", "roles": [], "create": []},  # exchanged for payroll-api
+    "node-token-frank": {"subject": "frank", "roles": ["role:analysts"], "create": []},  # specs/048: another user
 }
 REFUSED_NODE_TOKEN = "node-token-dave"  # the IdP refuses to exchange it
 GRANTS = {}  # grant id -> {"actor": subject, "user": identity, "expires": epoch}
@@ -349,7 +350,7 @@ JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 JWT_SPIFFE = "urn:ietf:params:oauth:client-assertion-type:jwt-spiffe"
 SEEN_JTI = set()
 # realms that serve a node acting for acl sessions (specs/008); auth0 too, for the pinned audience (specs/015)
-ACTING_REALMS = ("acting", "shifty", "auth0")
+ACTING_REALMS = ("acting", "shifty", "auth0", "actmint")  # actmint: acting, and a computed param (specs/048)
 MI_ASSERTIONS = set()  # specs/015: tokens /msi/token issued for api://AzureADTokenExchange
 # specs/018: variables, in every realm but novars (no capability), as the protocol describes them:
 # - db_password is a reference the service resolves (sensitive); broken_ref one that does not resolve (503);
@@ -849,11 +850,11 @@ class Handler(BaseHTTPRequestHandler):
                 # delegation is offered everywhere but the expiring realm (specs/007: the client checks it)
                 "capabilities": {"write": True, "annotate": True, "dynamic": True,
                                  "delegation": realm != "expiring", "variables": realm != "novars",
-                                 "mint": realm in ("mint", "mint2")},
+                                 "mint": realm in ("mint", "mint2", "actmint")},
             })
             return
         if realm in ACTING_REALMS and rest.startswith("/v1/"):
-            self.acting_get(rest)
+            self.acting_get(rest, realm)
             return
         if rest == "/v1/whoami":
             auth = self.headers.get("Authorization", "")
@@ -1102,7 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
             return None, None
         return grant["user"], caller["subject"]
 
-    def acting_get(self, rest):
+    def acting_get(self, rest, realm=""):
         identity, actor = self.effective()
         if identity is None:
             return
@@ -1134,6 +1135,9 @@ class Handler(BaseHTTPRequestHandler):
             "traced": {"type": "http", "scope": ["https://traced.example"], "permissions": ["use"], "dynamic": True,
                        "params": {"trace_seen": self.headers.get("traceparent", "none")}, "redact_keys": []},
         }
+        if realm == "actmint":  # specs/048: computed for the effective user, a value reusable for 60 s
+            listing["sess_bk"] = {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {},
+                                  "redact_keys": [], "operations": ["unwrap"]}
         if rest == "/v1/secrets":
             self.send(200, [descriptor(n, sec) for n, sec in listing.items()])
             return
@@ -1152,7 +1156,24 @@ class Handler(BaseHTTPRequestHandler):
                                               "invalid_grant: the user's session has ended")
             return
         sec = listing[name]
-        self.send(200, dict(descriptor(name, sec), params=sec["params"], redact_keys=[], expires_at=None))
+        body = dict(descriptor(name, sec), params=sec["params"], redact_keys=[], expires_at=None)
+        if sec.get("operations"):
+            body["operations"] = sec["operations"]
+        self.send(200, body)
+
+    def actmint_post(self, rest):
+        """specs/048: a mint for the effective user (under a grant, the grant's user), reusable for 60 s."""
+        length = int(self.headers.get("Content-Length") or 0)
+        request = json.loads(self.rfile.read(length) or b"{}")
+        identity, actor = self.effective()
+        if identity is None:
+            return
+        data = base64.b64decode(request.get("input", ""))
+        with LOCK:
+            MINTS["sess_bk"] = MINTS.get("sess_bk", 0) + 1
+            count = MINTS["sess_bk"]
+        value = ("S:%s:%d:" % (identity["subject"], count)).encode() + data[::-1]
+        self.send(200, {"value": base64.b64encode(value).decode(), "cache_ttl": 60})
 
     def acting_post_grant(self):
         caller = self.bearer_identity()
@@ -1441,6 +1462,9 @@ class Handler(BaseHTTPRequestHandler):
         realm, rest = self.split(url.path)
         if realm in MINT_REALMS and rest.startswith("/v1/secrets/") and rest.endswith("/mint"):
             self.mint_post(realm, rest)
+            return
+        if realm == "actmint" and rest == "/v1/secrets/sess_bk/mint":
+            self.actmint_post(rest)
             return
         if realm in ACTING_REALMS and rest == "/v1/delegations":
             self.acting_post_grant()
