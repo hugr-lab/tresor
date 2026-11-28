@@ -128,7 +128,7 @@ private:
 		int64_t refreshed_at = 0; // minted by a refresh (RefreshMaterial): parallel refreshes share it
 		int64_t valid_until = 0;
 		unique_ptr<const BaseSecret> secret;
-		bool typed = false;        // its type was registered when fetched: already of the type's class (specs/032)
+		bool typed = false; // its type was registered when fetched: already of the type's class (specs/032)
 		//! specs/048, 050: the params only a mint serves, each with the operation its value names (mint+<operation>://)
 		vector<std::pair<string, string>> operations;
 	};

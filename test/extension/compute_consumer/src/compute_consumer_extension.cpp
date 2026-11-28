@@ -16,8 +16,8 @@
 //   SELECT compute_consumer('bk', 'abc'::BLOB, '9A1F00', NULL);   -- the unwrap of the input, by the secret's storage
 //   SELECT compute_consumer('bk', 'abc'::BLOB, NULL, 'lab');      -- the secret of that storage
 //   SELECT compute_consumer_parallel('bk', 'abc'::BLOB, 8);       -- 8 threads at once with the statement's context
-//   SELECT compute_consumer_choose('az://b/x.bak', '3c0700');     -- storage.name of the longest scope's secrets that hold it
-//   SELECT compute_consumer_after('bk', 'abc'::BLOB);              -- called again once the statement ended
+//   SELECT compute_consumer_choose('az://b/x.bak', '3c0700');     -- storage.name of the longest scope's secrets that
+//   hold it SELECT compute_consumer_after('bk', 'abc'::BLOB);              -- called again once the statement ended
 //   SELECT compute_consumer_last();                                -- ... and what that call answered
 //   SELECT compute_consumer_restamp();                             -- the registry stamped as another build's
 
