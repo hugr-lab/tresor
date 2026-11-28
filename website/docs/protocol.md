@@ -77,7 +77,8 @@ fixes only what a client sees.
       "service_flows": ["client_credentials", "private_key_jwt", "token_exchange", "federated", "managed_identity"]
     }
   ],
-  "capabilities": {"write": true, "annotate": true, "dynamic": true, "delegation": false, "variables": false}
+  "capabilities": {"write": true, "annotate": true, "dynamic": true, "delegation": false, "variables": false,
+                   "mint": false}
 }
 ```
 
@@ -118,6 +119,9 @@ fixes only what a client sees.
   Grants are not optional in version 1.
 - `capabilities.variables` — whether the optional [variables](#variables) resources exist. Absent
   means `false`.
+- `capabilities.mint` — whether the service serves [computed parameters](#computed-parameters).
+  Absent means `false`: a client never calls the mint route, and refuses a material that declares
+  `operations`.
 
 ## Identity
 
@@ -156,6 +160,7 @@ create.
 | `PUT` | `/v1/secrets/{name}` | create or replace (see [Conditional writes](#conditional-writes)) |
 | `DELETE` | `/v1/secrets/{name}` | delete — requires `delete` |
 | `PATCH` | `/v1/secrets/{name}` | `{"comment": "…"}` — requires `annotate` |
+| `POST` | `/v1/secrets/{name}/mint` | a [computed parameter](#computed-parameters) from the caller's input — requires `use` |
 
 ### Descriptor
 
@@ -181,6 +186,22 @@ picks. It may cache material; a dynamic secret's no longer than its `expires_at`
 `permissions` lists the verbs **the caller** holds on this secret, and is always a list (possibly
 empty): `["use"]` for a user whose roles are granted it, the management verbs for an administrator.
 
+A descriptor MAY carry **`public`**: parameters, typed as in [material](#material), that a consumer
+chooses among secrets by without fetching material (a key's certificates and their thumbprints):
+
+```json
+"public": {
+  "thumbprints": {"type": "VARCHAR[]", "value": ["9A1F…", "3C07…"]},
+  "certificates": {"type": "VARCHAR[]", "value": ["MIID…", "MIIE…"]}
+}
+```
+
+- A service puts `public` only on a descriptor whose `permissions` hold `use`: a consumer that
+  chooses by it must be able to read and compute the secret it chose.
+- It MUST NOT put there a key it lists in `redact_keys`, generates, or serves by an operation. The
+  same values are in the material.
+- Which parameters are public is the service's configuration (tresor-server: by the secret's type).
+
 ### Material
 
 `GET /v1/secrets/{name}` adds:
@@ -198,6 +219,10 @@ empty): `["use"]` for a user whose roles are granted it, the management verbs fo
   "expires_at": null
 }
 ```
+
+- `operations` — optional: the parameters of this secret that only the
+  [mint](#computed-parameters) serves (`["unwrap"]`), never in `params` nor in `redact_keys`. A key
+  in both `operations` and `params` makes the material invalid: a client refuses it.
 
 Parameters are typed so a secret round-trips into DuckDB without loss: `{"type": "<DuckDB logical
 type>", "value": <JSON>}`; a bare string is shorthand for `VARCHAR`. Nested values (`MAP`, `STRUCT`,
@@ -236,6 +261,73 @@ downstream server, or a claim of their token:
   claim), and `503 service_unavailable` for an outage. It MUST NOT serve an empty value in place of
   one it could not make. A client MUST fail the lookup that needs it with the service's detail, and
   MUST NOT go on without it.
+
+### Computed parameters
+
+Some values need an **input** from the caller, not only their identity: SQL Server's backup key is
+an RSA private key, and what a reader needs is not the key but the unwrap of one blob the backup
+carries. A secret's material lists such parameters in `operations`; the key never leaves the service.
+
+`POST /v1/secrets/{name}/mint`:
+
+```json
+{"param": "unwrap", "input": "<base64>", "context": {"thumbprint": "9A1F…"}}
+```
+
+answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
+
+- **Bytes.** `input` and `value` are base64, standard alphabet, padded. The input is at most 64 KiB;
+  a service caps each operation lower (`unwrap`: 512 bytes).
+- **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
+  `thumbprint`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
+- **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
+  grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
+  cannot see is `404`, as every read; a `param` the secret does not declare in `operations` is
+  `404 not_found` too (a client never sends one: it knows the material's `operations`).
+- **One failure for the computation.** An input or context the operation cannot compute is
+  `422 invalid_input` with one fixed detail, whatever the cause (for `unwrap`: malformed base64, a
+  wrong size, an unknown thumbprint, a wrong key, bad padding, a result that is not a
+  PLAINTEXTKEYBLOB). The status and the detail MUST NOT tell the causes apart nor say at which step
+  it failed, and a computed byte is never echoed. A service SHOULD NOT let the time of the answer
+  tell them apart either (a key management service's own latency is outside its control).
+- **Not cached, unless the service says so.** A client computes each use with a request, so a
+  revoked grant fails the next mint. `cache_ttl` (seconds) lets a client reuse the value for the
+  same caller, secret version, param, input and context for at most that long; absent or `0`, it
+  keeps nothing. A client never serves it to another caller.
+- **Other answers**: `401 unauthenticated` (refresh and retry once); `403 no_verb`;
+  `403 actor_not_allowed` (under delegation); `403 mint_refused`, a lasting refusal (what computes
+  it refuses the service: a key management service's own permission); `429 rate_limited` with
+  `Retry-After`, the caller made too many (this route only); `503 service_unavailable`, what
+  computes it is unreachable now; `500 service_error`, it will not work until an operator acts.
+- **Audit** (the service's): the secret, the caller (under delegation both identities), the param,
+  the input's SHA-256, the context and the outcome (`ok`, `invalid_input`, `rate_limited`,
+  `denied`, `refused`). Never the input's content or the value.
+- **Writes.** How a service stores what computes a parameter is its own, not part of the protocol,
+  like a generated parameter's. A client shows an operation's parameter in the DuckDB secret as the
+  marker `computed`; a service MUST refuse a write that stores `computed` as an operation's
+  parameter (a secret read back and written again).
+
+#### `unwrap`
+
+The first operation, for a secret holding SQL Server's backup certificates (`mssql_backup_key`):
+
+- **Input**: the wrapped key as SQL Server stores it in the backup - CryptoAPI's little-endian byte
+  order, the modulus's size (128-512 bytes). The service reverses the bytes before it decrypts.
+- **Decryption**: RSA-OAEP with SHA-256 for both the hash and MGF1, no label, never PKCS#1 v1.5 - by
+  the private key of the certificate whose SHA-1 thumbprint (of its DER, hex, compared
+  case-insensitively) is `context.thumbprint`. A client SHOULD send it (the backup's header names
+  it). Without one a service MAY try the secret's keys (OAEP's check tells the right one) or, when
+  the secret lists more than one certificate, answer `invalid_input`.
+- **Value**: the decrypted PLAINTEXTKEYBLOB as decrypted: a 12-byte header - `bType` 0x08,
+  `bVersion` 0x02, a reserved u16, `aiKeyAlg` u32 (0x660E AES-128, 0x660F AES-192, 0x6610
+  AES-256, 0x6603 3DES), `dwKeySize` u32, every integer little-endian - then the key (16, 24, 32 or
+  24 bytes), which SQL Server pads with zeros to 44 bytes. A service checks the header, the
+  algorithm, that the size matches and that the bytes it covers are present, and answers
+  `invalid_input` otherwise.
+- **Keys**: the certificates a secret lists (`certificates`, `thumbprints`) are the only keys it
+  unwraps with: a key (a key management service's key version) whose public key is not one of
+  theirs is never used. One secret serves every certificate it lists, so a rotation (a new
+  certificate) adds one to the secret.
 
 ### Conditional writes
 
@@ -436,10 +528,12 @@ a session ran. tresor sends it only when that statement has one and it is well-f
 | `unauthenticated` | 401 | token missing, invalid or expired — refresh and retry once |
 | `no_verb` | 403 | the caller's roles do not hold the verb |
 | `actor_not_allowed` | 403 | the server may not act for users for this verb |
-| `mint_refused` | 403 | material generated for the caller could not be made (the detail says why) |
+| `mint_refused` | 403 | a value generated or computed for the caller could not be made (the detail says why) |
 | `not_found` | 404 | no such secret or variable (or not visible) |
 | `precondition_failed` | 412 | `If-None-Match` / `If-Match` not met |
 | `invalid_secret` | 422 | the secret does not validate |
+| `invalid_input` | 422 | a [mint](#computed-parameters)'s input or context does not compute (one detail for every cause) |
+| `rate_limited` | 429 | a [mint](#computed-parameters) only: the caller made too many; `Retry-After` says when to try again |
 | `service_unavailable` | 503 | try later: the service or what it depends on is unreachable for now |
 | `service_error` | 500 | the service cannot serve this, and trying again will not help until an operator acts: a value it holds that does not open (its key changed), a store in a state it refuses. The detail says what, never the value |
 
@@ -456,7 +550,11 @@ variables. It checks what a client can observe:
 - writes: create, conflict, replace, annotate, grant, revoke, drop;
 - variables, only for a service that advertises them (`TRESOR_CONFORMANCE_VARIABLES`);
 - generated parameters in the services' shared `mint+` syntax, only for a service that implements it
-  (`TRESOR_CONFORMANCE_GENERATORS`).
+  (`TRESOR_CONFORMANCE_GENERATORS`);
+- computed parameters, only for a service that serves them (`TRESOR_CONFORMANCE_MINT`): a secret
+  with an operation, its descriptor's public params (absent without `use`), an `unwrap` of known
+  vectors with and without the thumbprint, an input that does not compute and an unknown thumbprint
+  answered alike, a caller without `use`.
 
 This page is normative; the suite checks it and never requires what the page does not. It grows as
 the page does (by additions). The [reference server](./reference-server.md) passes it in CI, next to
