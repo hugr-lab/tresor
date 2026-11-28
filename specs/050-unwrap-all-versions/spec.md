@@ -4,10 +4,10 @@
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
-  SQL Server 2017 to 2025 through tresor. The service only stores secrets and gives access to them: it knows nothing
-  of secret types.
-- **Amends**: specs/048 (`unwrap`, public params). **Spans**: tresor-server (the service: v1.5, 1024, KMS keys),
-  mssql-extension spec 087 (the consumer: EKM's backup header, fixtures)
+  SQL Server 2017 to 2025 through tresor. The service is a universal secrets server: it only stores secrets and gives
+  access to them, and knows nothing of secret types.
+- **Amends**: specs/048 (`unwrap`, public params, where the key lives). **Spans**: tresor-server (the service: v1.5,
+  1024, key references, KMS keys), mssql-extension spec 087 (the consumer: EKM's backup header, fixtures)
 
 ## Summary
 
@@ -19,142 +19,233 @@ serve every version:
 - **keys in EKM**: a backup encrypted by an `ASYMMETRIC KEY` held in Azure Key Vault through SQL Server Connector.
   The service unwraps it in Key Vault, so the key never leaves it.
 
-It also removes secret types from the protocol. An operation and its parameters define what a service does; the
-secret's type is the client's. Public params stop being "by type".
+It also takes secret types out of the protocol and the services. An operation and its parameters define what a
+service does; the secret's type is the client's business. Public params are declared per secret, and the private
+key is an ordinary secret or a reference, never a record of the service's own kind.
 
 ## Design
 
-### `unwrap`, type-neutral (protocol.md)
+### `unwrap`, type-neutral
 
 `unwrap` is defined by the params of the secret it reads, whatever the secret's type:
 - `certificates` (`VARCHAR[]`, base64 DER) or `certificate`, and their SHA-1 thumbprints `thumbprints` or
   `thumbprint`. These are the keys it may use, as in 048.
-- for EKM, the asymmetric key's identifier and its public key: the param names are fixed after the measurement (*Open*).
+- For EKM: the asymmetric key's identifier and its public key. The param names are fixed after the measurement
+  (*Open*).
 
-The words "a secret holding SQL Server's backup certificates (`mssql_backup_key`)" and "tresor-server: by the
-secret's type" leave protocol.md. A conformance test keeps using `mssql_backup_key`, because that is the client's
-type, not the service's.
+A conformance test keeps using `mssql_backup_key`, because that is the client's type, not the service's. The
+reference server also stops treating `mssql_backup_key` specially:
+- its built-in public list goes (*Public params*);
+- it refuses the marker `computed` in any operation's param, of any type, instead of in any param of an
+  `mssql_backup_key` (`server/internal/api/unwrap.go`).
 
 ### Decryption
 
-- **Order.** The service tries RSA-OAEP with SHA-256 (hash and MGF1, no label) first, then PKCS#1 v1.5. A service
-  that fails OAEP always runs the v1.5 step too, so the time of a failure does not tell at which step it failed. An
-  optional `context.padding` (`oaep-sha256` | `pkcs1v15`) MAY restrict it to one step. A hint that does not match
-  the input is the same `422`. mssql does not send it: it cannot tell the
-  padding before the unwrap, because the header that carries the version is itself encrypted.
+- **Order.** The service tries RSA-OAEP with SHA-256 (hash and MGF1, no label) first, then PKCS#1 v1.5.
+- **Uniform cost.** Every path that does not end in `200` costs both paddings for every key it plans to try. That
+  covers a bad OAEP, a valid OAEP that is not a blob, and the loop over keys when there is no thumbprint. So the
+  time of a failure tells nothing of where it failed. Only a success's time can tell which padding it used, and that
+  reveals nothing secret.
+  - Go's `DecryptOAEP` checks are constant-time, so Manger's attack is closed.
+  - The reference server's "one RSA decryption per key" becomes two.
 - **v1.5 only with implicit rejection.** A v1.5 padding failure MUST NOT be distinguishable from a wrong
-  PLAINTEXTKEYBLOB. The service goes on with a pseudorandom value of the blob's size. The decoy's size is the blob's,
-  44 bytes: SQL Server's PLAINTEXTKEYBLOB is always 44 bytes (the 12-byte header, the key and zeros). Use Go's
-  `rsa.DecryptPKCS1v15SessionKey` with a random 44-byte decoy, or OpenSSL 3.2+ implicit rejection. The header check
-  then fails the same way. It is one `422 invalid_input`, under the same rate limit and audit.
+  PLAINTEXTKEYBLOB:
+  - Go: `rsa.DecryptPKCS1v15SessionKey` with a 44-byte decoy, fresh from `crypto/rand` on every call. It requires
+    exactly 44 bytes, the size of SQL Server's PLAINTEXTKEYBLOB (the 12-byte header, the key and zeros), as measured
+    for 2019-2025.
+  - OpenSSL 3.2+: implicit rejection gives a synthetic message of pseudorandom length. That fails the same header
+    check.
+  - The header check that follows does not branch on the decoy's content.
+  - It is one `422 invalid_input`, under the same rate limit and audit.
+- **`context.padding`** (optional): `oaep-sha256` or `pkcs1v15`. It MAY restrict the decryption to one step. A hint
+  that does not match the input, or an unknown value, is the same `422`. mssql does not send it, because it cannot
+  tell the padding before the unwrap: the header that carries the version is itself encrypted. A 048 service ignores
+  it, since a service MAY ignore a `context` key it does not know.
 - **Where v1.5 is allowed.** Only where the service performs the RSA operation itself, i.e. with a private key it
-  reads (*Where the key lives*).
-  A key management service that reveals a padding failure (by its answer or its time) serves OAEP only. Today that
-  is every KMS: AWS and GCP decrypt OAEP only, Key Vault's RSA1_5 and Transit are not used. If SQL Server
-  Connector's wrap proves to be v1.5, the owner decides on v1.5 through Key Vault again, with that measurement.
-- **Key sizes**: 1024-4096 bits (a modulus of 128-512 bytes, as 048). A 1024-bit key can only be one the service reads, not a
-  KMS key, because Key Vault and AWS KMS hold no RSA under 2048. A service refuses a key outside 1024-4096 bits where it takes the key in (an import or a write), by
-  name. An input
-  whose size is not the key's modulus is `422`.
+  reads (*Where the key lives*). A key management service that reveals a padding failure, by its answer or its
+  time, serves OAEP only:
+  - AWS and GCP KMS decrypt OAEP only;
+  - Key Vault's RSA1_5 and Transit's v1.5 are not used.
+
+  If SQL Server Connector's wrap proves to be v1.5, the owner decides again on v1.5 through Key Vault, with that
+  measurement.
+- **v1.5 is optional for a service.** A 048 service stays conformant, and the suite tests v1.5 behind an env gate.
+- **Key sizes: 1024-4096 bits** (a modulus of 128-512 bytes, as 048 already says).
+  - A 1024-bit key can only be one the service reads, not a KMS key: Key Vault and AWS KMS hold no RSA under 2048.
+  - Go accepts 1024 (the minimum is inclusive). A service that runs Go under `GODEBUG=fips140=only` refuses both
+    v1.5 and keys under 2048, so it must not run so, or must refuse to start.
+  - A service refuses a key outside 1024-4096 bits by name, where it takes the key in. For a key behind a reference,
+    that is at the first mint, as `500 service_error` with the key's size in its own log.
+  - An input whose size is not the key's modulus is `422`.
 
 ### Where the key lives
 
-How a service stores what computes a parameter stays its own (048). Both servers now use one form, and the
+How a service stores what computes a parameter stays its own (048), but both servers now use one form, and the
 conformance suite seeds it. The service is a universal store, so there is no key type or admin command of its own:
-- **`mint+unwrap://secret/<name>#<param>`**: the private keys are in another secret of the service, in that
-  param, PEM or PKCS#8. The param may be a list, for a secret that lists several certificates. The secret is written
-  with an ordinary `PUT` by an administrator. Its param is redacted, and it carries no grants, so nobody reads it as
-  material. The service reads it itself for the mint, and the caller needs `use` only on the secret it mints from.
-  A write that references `secret/<name>` MUST be refused unless the writer holds `update` on that secret. Otherwise
-  anyone allowed to create a secret could compute with a key they cannot manage.
+- **`mint+unwrap://secret/<name>#<param>`**: the private keys are in another secret of the service, in that param,
+  PEM or PKCS#8. The param may be a list, for a secret that lists several certificates.
+  - The key secret is written with an ordinary `PUT` by an administrator. Its param is redacted and it carries no
+    grants, so nobody reads it as material.
+  - The service reads it itself for the mint. The caller needs `use` only on the secret it mints from.
+  - A write that references `secret/<name>` MUST be refused unless the writer holds `update` on that secret.
+    Otherwise anyone allowed to create a secret could compute with a key they cannot manage.
 - **`mint+unwrap://ref+<source>`** (tresor-server): the private key behind a vault reference (Key Vault secret,
-  OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`, read at each mint and never stored.
+  OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`. It is read at each mint and never stored.
 - **`mint+unwrap://azkv/<vault>/<key>`** (tresor-server): a KMS key, decrypted in the KMS. OAEP only.
 
-In the first two the service performs the RSA operation (OAEP, then v1.5). The words "a key sealed in the service as
-a record of its own type … imported by tresor-server's own admin command" leave 048. The reference server drops
-`unwrap_keys` and `mint+unwrap://key/<name>` and takes `secret/<name>#<param>`. `test_keycloak.sh` seeds the key
-secret first (`conformance_backup_keys`, param `keys`, the PEMs of `test/data/mint`), and then the backup secrets
-that reference it. `TRESOR_CONFORMANCE_MINT_REF` defaults to `mint+unwrap://secret/conformance_backup_keys#keys`.
+In the first two, the service performs the RSA operation (OAEP, then v1.5). The words "a key sealed in the service
+as a record of its own type … imported by tresor-server's own admin command" leave 048.
+
+The reference server drops `unwrap_keys` and `mint+unwrap://key/<name>`, and takes `secret/<name>#<param>`.
+`test_keycloak.sh` seeds the key secret first (`conformance_backup_keys`, param `keys`, the PEMs of
+`test/data/mint`), then the backup secrets that reference it. `TRESOR_CONFORMANCE_MINT_REF` defaults to
+`mint+unwrap://secret/conformance_backup_keys#keys`, the same for both servers.
 
 ### EKM (`ASYMMETRIC KEY` in Azure Key Vault)
 
-A backup `WITH ENCRYPTION (… SERVER ASYMMETRIC KEY = k)` has its key wrapped by an asymmetric key held by an EKM
-provider. SQL Server Connector keeps that key in Azure Key Vault. `unwrap` serves it by unwrapping in Key Vault
-(tresor-server's phase 2, `mint+unwrap://azkv/…`), and the key never leaves Key Vault.
+A backup `WITH ENCRYPTION (… SERVER ASYMMETRIC KEY = k)`, and a TDE database whose protector is such a key, have
+their key wrapped by an asymmetric key held by an EKM provider. SQL Server Connector keeps it in Azure Key Vault.
+`unwrap` serves it by unwrapping in Key Vault (tresor-server's phase 2, `mint+unwrap://azkv/…`), so the key never
+leaves Key Vault.
 
-The key is chosen by the asymmetric key's identifier instead of a certificate's thumbprint: a new `context` key and a
-public param naming the identifiers a secret serves. *Open* lists what is measured before this is final.
+The key is chosen by the asymmetric key's identifier instead of a certificate's thumbprint. That needs a new
+`context` key and a public param naming the identifiers a secret serves. The protocol's *Keys* rule ("the
+certificates a secret lists are the only keys it unwraps with") then admits the asymmetric keys a secret lists
+too. *Open* lists what is measured before this is final.
 
 ### Public params, without types
 
 Which params are public is no longer decided by the secret's type (048: "tresor-server: by the secret's type").
-Two ways, for the owner to choose (*Open*):
-- **(a) per secret, at write** (recommended): `public_keys` in `PUT` and `PATCH` (requires `update`). It is the list
-  of params that holders of `use` see in the descriptor's `public`. The rules of 048 apply: never a redacted,
-  generated or operation key; refused at write by name. In tresor it is `corp.set_public(secret, ['thumbprints',
-  'certificates'])` after `CREATE PERSISTENT SECRET … IN corp`. DuckDB passes `CREATE SECRET`'s options only to the
-  type's own function, so this cannot be an option there.
-- **(b) the operator's configuration**, keyed by the type name as an opaque string. This is tresor-server#119's
-  `public_params`. It needs no protocol change, but a type name stays the key. tresor-server keeps it only as an
-  interim, until (a) is in protocol.md.
+There are two ways, for the owner to choose (*Open*).
 
-Either way the reference server loses its built-in list for `mssql_backup_key`. What mssql needs public for a
-holder of `use` is the thumbprints (`thumbprints` or `thumbprint`), plus the EKM identifier once it is named. It reads
-`certificates` only from the material. A secret with no public thumbprint is listed, but never chosen.
+**(a) Per secret, at write** (recommended). `public_keys` is the list of params that holders of `use` see in the
+descriptor's `public`.
+- **Discovery**: `capabilities.public_keys`. A client never sends it to a service that does not advertise it, since
+  a 048 service need not refuse unknown fields.
+- **`PUT`**: `public_keys` is optional. Absent keeps the current list, which is the one exception to `PUT`'s full
+  replace, so a `CREATE OR REPLACE` that rotates a key does not unpublish the secret. `[]` clears the list.
+- **`PATCH /v1/secrets/{name}`**: `{"public_keys": [...]}` requires `update`, and `{"comment": …}` requires
+  `annotate`, as today. A body with both requires both.
+- **The descriptor** carries `public_keys` for holders of `update`, so a client can round-trip it.
+- **The rules of 048 apply**: never a redacted, generated or operation key. A `PUT` or `PATCH` that would make a
+  public key one of those is refused, `422 invalid` naming the key.
+- **tresor**: `corp.set_public(secret, ['thumbprints'])` after `CREATE PERSISTENT SECRET … IN corp`. DuckDB's
+  `BindCreateSecret` refuses any option the type's function does not declare, so this cannot be a `CREATE SECRET`
+  option. `corp.secrets()` shows `public_keys` to an administrator.
+
+**(b) The operator's configuration**, keyed by the type name as an opaque string. This is the reference server's and
+tresor-server#119's `public_params`. It needs no protocol change, but a type name stays the key. tresor-server keeps
+it only as an interim, until (a) is in protocol.md.
+
+Either way, the reference server loses its built-in list for `mssql_backup_key`, and the docs say so as a migration
+note (`website/docs/reference-server.md`). Until then CI relies on that list. The suite either calls `set_public`
+behind `TRESOR_CONFORMANCE_PUBLIC_KEYS` (a), or `test_keycloak.sh` configures `public_params` (b).
+
+What mssql needs public for a holder of `use` is the thumbprints (`thumbprints` or `thumbprint`), plus the EKM
+identifier once it is named. It reads `certificates` only from the material. A secret with no public thumbprint is
+listed, but never chosen.
 
 ### Mode B: delivered keys
 
-A secret that holds the certificate and its private key as ordinary params:
-- `private_key` and `password` are redacted;
-- the service references the material in a KMS or vault (`ref+azkv://…`, `ref+vault://…`) or seals it;
-- mssql unwraps locally.
+A secret can hold the certificate and its private key as ordinary params, in mssql's stored form:
+- `certificate` (base64 DER), `private_key` (base64 of the container: PEM, PVK, PFX or bare PKCS#8 DER) and
+  `password`. These are the names mssql's type serves back through its deserializer. `CREATE SECRET`'s
+  `CERTIFICATE_DATA` and `PRIVATE_KEY_DATA` become them.
+- `private_key` and `password` are redacted.
+- The service holds the material, or references it (`ref+azkv://…`, `ref+vault://…`).
+- mssql unwraps locally, and checks that the key is the certificate's.
 
 The protocol needs nothing for it. The docs say mode A (computed) is the stronger one, because in mode B the key
 reaches the DuckDB process's memory.
 
+### protocol.md, in one PR with the reference server
+
+- **Descriptor.** `public`'s "which are public is the service's configuration (tresor-server: by the secret's type)"
+  is replaced by (a) or (b).
+- **The Secrets table, `PATCH`, Conditional writes and Permissions.** Under (a): `public_keys`, its verbs, and
+  absent-keeps.
+- **Discovery.** Under (a): `capabilities.public_keys`.
+- **Computed parameters.**
+  - `context` gains `padding`.
+  - The failure causes: "bad padding" now covers both paddings.
+  - The audit adds the key size and the padding used.
+- **`unwrap`.**
+  - "for a secret holding SQL Server's backup certificates (`mssql_backup_key`)" becomes the params it reads.
+  - "never PKCS#1 v1.5" becomes "OAEP, then MAY PKCS#1 v1.5, only with implicit rejection, and only where the
+    service performs the RSA operation".
+  - "OAEP's check tells the right one" becomes "the blob's check tells the right one".
+  - *Keys* admits EKM's keys, once measured.
+- **Conformance.** A v1.5 vector behind its gate, and `public_keys` under (a).
+
 ## Enforcement & security
 
-- One failure for the computation, as in 048. v1.5 adds a Bleichenbacher-style oracle risk: a padding oracle would
-  give a private-key operation on chosen input. Implicit rejection, the uniform `422`, the rate limit and the `use`
-  grant together close it for keys the service reads. KMS keys stay OAEP only until a measurement says otherwise.
-- A 1024-bit key is accepted because refusing it protects nothing: the backup is already wrapped by it. The audit
-  row carries the key size, so an operator sees such keys.
+- **One failure for the computation**, as in 048, now with the same cost on every failing path (*Decryption*).
+- **The v1.5 risk.** A padding oracle would give raw RSA private-key operations on chosen input: signing with the
+  certificate's key, or decrypting anything else it wraps. Implicit rejection with the uniform cost closes that
+  oracle. The rate limit and the `use` grant only bound who may try. Unwrapping the backup's own blob is not the
+  risk, since `use` already allows that. KMS keys stay OAEP only until a measurement says otherwise.
+- **Scope, for the docs.** `use` on a backup certificate's secret unwraps any PLAINTEXTKEYBLOB-shaped ciphertext that
+  certificate wraps. That may include SQL Server symmetric keys created `ENCRYPTION BY CERTIFICATE` (not verified to
+  share the format). A certificate shared across purposes shares its `use` too.
+- **A 1024-bit key** is accepted, because refusing it protects nothing: the backup is already wrapped by it. The
+  audit row carries the key size, so an operator sees such keys.
+- **A key secret** (`secret/<name>`) is never material to anyone, and can be referenced only by a writer who holds
+  `update` on it.
 
 ## Testing
 
-- **The reference server**: the 2019 and 2022 vectors in `test/data/mint/v15`, with their provenance in its
-  README. That is 5 vectors per version (3 backup keys and 2 TDE DEKs), each a wrapped blob and the expected blob,
-  plus each version's two test-only certificates and their keys. All of them are checked to unwrap under v1.5 only.
-  Also: OAEP then v1.5; the `context.padding` hint; a v1.5 padding failure answered like a wrong blob; a 1024-bit
-  key; a key outside 1024-4096 refused where it is taken in.
-- **Conformance** (test/sql/conformance/mint.test): a v1.5 vector when the service advertises it (an env var, as the
-  others).
+- **The reference server**: the 2019 and 2022 vectors in `test/data/mint/v15`, with their provenance in its README.
+  That is 5 vectors per version (3 backup keys and 2 TDE DEKs), each a wrapped blob and the expected blob, plus each
+  version's two test-only certificates and their keys. All of them are checked to unwrap under v1.5 only.
+- **Each of these gives the same answer** and the same cost (both paddings per key):
+  - an OAEP-valid input that is not a blob;
+  - a v1.5-conformant input that is not 44 bytes;
+  - v1.5, 44 bytes, with a bad header;
+  - a bad padding.
+- **Also**:
+  - v1.5 without a thumbprint, over two keys;
+  - a secret mixing 1024- and 2048-bit keys;
+  - `context.padding` matching, not matching, and unknown;
+  - a key outside 1024-4096;
+  - `secret/<name>` written without `update` on it (refused), and read by nobody as material;
+  - under (a): `public_keys` kept by a `PUT` without it, cleared by `[]`, refused when redacted, and `PATCH`'s verbs
+    (annotate vs update, both);
+  - the marker `computed` refused in an operation's param of any type.
+- **Conformance** (`test/sql/conformance/mint.test`):
+  - a v1.5 vector, when its env var says the service serves v1.5;
+  - under (a), `public_keys` behind its gate;
+  - the key secret seeded by `test_keycloak.sh` for both servers.
 - **The acceptance**, which is the release gate (agreed with mssql-extension and tresor-server):
-  - SQL Server 2017, 2019, 2022 and 2025. For each: all algorithms (AES-128, AES-192, AES-256, TRIPLE_DES_3KEY),
-    ZSTD (2025), CHECKSUM and NO_CHECKSUM, striped, a second certificate, a differential over its full, TDE in every
-    form, a rotated DEK, and EKM (2022 and 2025, through Key Vault);
-  - mode A (computed) and mode B (delivered: PEM, PVK, PFX and bare PKCS#8 DER, each with and without a
-    password);
-  - direct login, and a duckdb-acl session on hugr-node;
-  - every read must match the read with local keys and plain_full. `mssql_backup_info` must equal RESTORE. The mints
-    per open must be as expected: one per key layer (the backup key, plus the DEK for TDE), shared by a striped set's
-    families and by a history read's files, and keyed by storage, secret, thumbprint and blob;
-  - negatives: revoked `use` in a live session, an unknown certificate, `429`, a wrong-size input, a key that does
-    not match its certificate (B);
-  - against tresor-server (keys in another secret and behind a vault reference, plus a temporary Azure stand for
-    Key Vault), and the same run against the
-    reference server.
+  - **SQL Server 2017, 2019, 2022 and 2025.** For each version:
+    - all algorithms (AES-128, AES-192, AES-256, TRIPLE_DES_3KEY), and ZSTD for 2025;
+    - CHECKSUM and NO_CHECKSUM, striped, a second certificate, a differential over its full;
+    - TDE in every form, a rotated DEK;
+    - EKM through Key Vault: `WITH ENCRYPTION` by an asymmetric key, and TDE with a Key Vault protector, on every
+      version Connector supports (2017-2025);
+  - **mode A** (computed) and **mode B** (delivered: PEM, PVK, PFX and bare PKCS#8 DER, each with and without a
+    password, as `*_data` / stored params only, with no files);
+  - **direct login**, and a **duckdb-acl session** on hugr-node;
+  - **checks:**
+    - every read matches the read with local keys and plain_full;
+    - `mssql_backup_info` equals RESTORE;
+    - the mints per open are as expected: one per key layer (the backup key, plus the DEK for TDE), shared by a
+      striped set's families and by a history read's files, keyed by storage, secret, thumbprint and blob;
+  - **negatives:** revoked `use` in a live session, an unknown certificate, `429`, a wrong-size input, a key that
+    does not match its certificate (B);
+  - **servers:** tresor-server (keys in another secret and behind a vault reference, plus a temporary Azure stand for
+    Key Vault and EKM), and the same run against the reference server.
 
 ## Open
 
-1. **EKM: what identifies the key.** mssql measures this on Windows SQL Server with SQL Server Connector and Key
-   Vault, producing fixtures for 2022 and 2025:
+1. **EKM: what identifies the key.** mssql measures this on a Windows SQL Server with SQL Server Connector and Key
+   Vault (the Azure stand), producing fixtures for every version Connector supports:
    - what the backup header carries for an asymmetric key: a thumbprint of the key, its name, or something else;
-   - whether the wrapped blob is the same PLAINTEXTKEYBLOB, in the same byte order;
-   - Connector's padding.
+   - whether the wrapped blob is the same 44-byte PLAINTEXTKEYBLOB, in the same byte order;
+   - Connector's padding: unwrapKey/decrypt on the backup's own blob under RSA-OAEP, RSA-OAEP-256 and RSA1_5.
 
-   Then: the `context` key, the public param, the wrap format, and possibly v1.5 through Key Vault (the owner's call).
-2. **Public params: (a) or (b)** - the owner's call.
-3. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
-   start under Rosetta.
+   That settles the `context` key, the public param, the wrap format, and possibly v1.5 through Key Vault, which is
+   the owner's call.
+2. **Public params: (a) or (b).** The owner's call.
+3. **The Azure stand**, a paid resource, needs the owner's go-ahead.
+4. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
+   start under Rosetta. 2017's PLAINTEXTKEYBLOB size is measured there too.
