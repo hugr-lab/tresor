@@ -865,14 +865,11 @@ func TestUnwrapWrites(t *testing.T) {
 	good := backupKey(t, "sample_enc_cert", []string{cert}, []string{enc.Thumbprint})
 	f.seed("lake", s3Secret)
 	refused := map[string]string{
-		"no key secret":            strings.Replace(good, "key/sample_enc_cert", "key/nope", 1),
-		"another type's secret":    strings.Replace(good, "key/sample_enc_cert", "key/lake", 1),
-		"a KMS":                    strings.Replace(good, "key/sample_enc_cert", "azkv/vault/key", 1),
-		"no name":                  strings.Replace(good, "key/sample_enc_cert", "key/", 1),
-		"a wrong thumbprint":       backupKey(t, "sample_enc_cert", []string{cert}, []string{synth.Thumbprint}),
-		"thumbprints, not each":    backupKey(t, "pair", []string{cert, certificateB64(t, vectors[1].Certificate)}, []string{enc.Thumbprint}),
-		"no certificates":          `{"type":"mssql_backup_key","provider":"config","params":{"unwrap":"mint+unwrap://key/sample_enc_cert"}}`,
-		"a certificate not base64": strings.Replace(good, cert, "%%%", 1),
+		"no key secret":         strings.Replace(good, "key/sample_enc_cert", "key/nope", 1),
+		"another type's secret": strings.Replace(good, "key/sample_enc_cert", "key/lake", 1),
+		"a KMS":                 strings.Replace(good, "key/sample_enc_cert", "azkv/vault/key", 1),
+		"no name":               strings.Replace(good, "key/sample_enc_cert", "key/", 1),
+		"not a reference":       strings.Replace(good, "key/sample_enc_cert", "other/x", 1),
 	}
 	for name, body := range refused {
 		r := f.do("PUT", "/v1/secrets/w", f.admin, body)
@@ -880,6 +877,38 @@ func TestUnwrapWrites(t *testing.T) {
 			t.Errorf("%s: %d %s", name, r.status, r.body)
 		}
 	}
+	// the referencing secret's own values are its type's, never checked: written, and an unwrap they do not serve is
+	// the one invalid_input, at the same cost
+	counts := countDecryptions(t)
+	var first []byte
+	for name, body := range map[string]string{
+		"a wrong thumbprint":       backupKey(t, "sample_enc_cert", []string{cert}, []string{synth.Thumbprint}),
+		"thumbprints, not each":    backupKey(t, "pair", []string{cert, certificateB64(t, vectors[1].Certificate)}, []string{enc.Thumbprint}),
+		"no certificates":          `{"type":"mssql_backup_key","provider":"config","params":{"unwrap":"mint+unwrap://key/sample_enc_cert"}}`,
+		"a certificate not base64": strings.Replace(good, cert, "%%%", 1),
+		"a certificate not DER":    strings.Replace(good, cert, base64.StdEncoding.EncodeToString([]byte("not a certificate")), 1),
+		"certificates an integer":  strings.Replace(good, `{"type":"VARCHAR[]","value":["`+cert+`"]}`, `{"type":"INTEGER","value":1}`, 1),
+	} {
+		secret := "c_" + strings.ReplaceAll(strings.ReplaceAll(name, " ", "_"), ",", "")
+		f.seed(secret, body, "analysts")
+		r := f.do("POST", "/v1/secrets/"+secret+"/mint", f.alice, mintBody(mustHex(t, synth.Wrapped), synth.Thumbprint))
+		if r.status != 422 || r.problemType(t) != "invalid_input" {
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+		}
+		if first == nil {
+			first = r.body
+		} else if string(first) != string(r.body) {
+			t.Errorf("%s: another answer %s", name, r.body)
+		}
+		if c := counts.take(); c[paddingOAEP] != 1 || c[paddingV15] != 1 {
+			t.Errorf("%s: decryptions %v", name, c)
+		}
+	}
+	// a wrong stored thumbprint is not what the service matches: the certificate's own computes
+	if got, r := f.mintValue("c_a_wrong_thumbprint", f.alice, mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint)); got != enc.Blob {
+		t.Fatalf("the certificate's own thumbprint: %d %s", r.status, r.body)
+	}
+	counts.take()
 	if r := f.do("PUT", "/v1/secrets/w", f.admin, good); r.status != 201 || r.json(t)["dynamic"] != false {
 		t.Fatalf("a good write: %d %s", r.status, r.body)
 	}
@@ -921,7 +950,7 @@ func TestUnwrapWrites(t *testing.T) {
 	f.seed("nomatch", backupKey(t, "sample_enc_cert", []string{cert, certificateB64(t, synth.Certificate)},
 		[]string{enc.Thumbprint, synth.Thumbprint}), "analysts")
 	f.seed("nokey", backupKey(t, "rsa2048", []string{cert}, []string{enc.Thumbprint}), "analysts")
-	counts := countDecryptions(t)
+	counts.take()
 	for _, tc := range []struct{ secret, body string }{
 		{"nomatch", mintBody(mustHex(t, synth.Wrapped), synth.Thumbprint)},
 		{"nokey", mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint)},
