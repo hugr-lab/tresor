@@ -162,6 +162,10 @@ create.
 | `PATCH` | `/v1/secrets/{name}` | `{"comment": "…"}` — requires `annotate` |
 | `POST` | `/v1/secrets/{name}/mint` | a [computed parameter](#computed-parameters) from the caller's input — requires `use` |
 
+**Values are the type's.** What a secret's params may hold is the business of the application that
+owns its type (the DuckDB extension that registers it). Neither a service nor a client checks a
+value by its content: a service stores what it is given.
+
 ### Descriptor
 
 ```json
@@ -300,9 +304,7 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `denied`, `refused`). Never the input's content or the value.
 - **Writes.** How a service stores what computes a parameter is its own, not part of the protocol,
   like a generated parameter's. A client shows an operation's parameter in the DuckDB secret as the
-  marker `computed`. A service stores what it is given and refuses nothing by value. It is the
-  client that never writes the marker back (a secret read back and written again would replace the
-  service's reference with it).
+  marker `computed`. A service stores what it is given and refuses nothing by value.
 
 #### `unwrap`
 
@@ -346,8 +348,8 @@ Where the private keys live is the service's own, as for every operation. The re
 and tresor-server share one form, which the conformance suite seeds: a secret of the service's own
 type **`tresor_unwrap_key`** holding `keys` (one PEM, or a list; PEM or base64 PKCS#8 / PKCS#1),
 redacted, referenced as `mint+unwrap://key/<name>`. A write that references a key secret is refused
-unless the writer holds `update` on it, or when a certificate the secret lists matches none of its
-keys (`422 invalid`).
+unless the writer holds `update` on it (`422 invalid`). A certificate that matches none of its keys
+is not refused at write: such an unwrap is `invalid_input`, as any.
 
 ### Conditional writes
 

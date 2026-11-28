@@ -36,34 +36,19 @@ SELECT tresor_secret_param('bk_both', 'unwrap');
 ----
 both a param and computed
 
-# --- public params: listed without material ---------------------------------------------------------------------
+# --- no public params (specs/050): a listing carries descriptors only -----------------------------------------------
 
-query I
-SELECT regexp_extract(comment, 'fetched (\d+)', 1) FROM corp.secrets() WHERE name = 'bk_cached';
-----
-0
-
-# duckdb_secrets() lists them (descriptors only - nothing fetched), a password the service showed by mistake dropped
 query II
-SELECT name, secret_string LIKE '%thumbprints=[9A1F00, 3C0700]%' AND secret_string NOT LIKE '%shown-by-mistake%'
+SELECT name, secret_string LIKE '%thumbprints%' OR secret_string LIKE '%certificates%'
 FROM duckdb_secrets() WHERE name IN ('bk', 'bk_admin') ORDER BY name;
 ----
-bk	true
+bk	false
 bk_admin	false
 
 query I
-SELECT secret_string LIKE '%certificates%' FROM duckdb_secrets() WHERE name = 'bk_admin';
+SELECT count(*) FROM (DESCRIBE SELECT * FROM corp.secrets()) WHERE column_name = 'public';
 ----
-false
-
-# corp.secrets(): the same, as text; none without use
-query III
-SELECT name, public['thumbprints'], public['password'] FROM corp.secrets() WHERE name IN ('bk', 'bk_admin', 'plain')
-ORDER BY name;
-----
-bk	[9A1F00, 3C0700]	NULL
-bk_admin	NULL	NULL
-plain	NULL	NULL
+0
 
 query I
 SELECT regexp_extract(comment, 'fetched (\d+)', 1) FROM corp.secrets() WHERE name = 'bk_cached';

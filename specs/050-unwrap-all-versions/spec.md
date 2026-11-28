@@ -69,10 +69,8 @@ One reading order serves both modes:
 A conformance test keeps using `mssql_backup_key`, because that is the client's type, not the service's. The
 reference server also stops treating `mssql_backup_key` specially:
 - its public params go (*No public params*);
-- it no longer refuses the marker `computed` at write. The owner decided that a service stores any string and refuses
-  nothing by value, so the guard moves to tresor: a write that carries the marker as a param's value is refused
-  there, because a secret read back from a service and written again would replace the service's reference with
-  the marker.
+- it no longer refuses the marker `computed` at write. The owner decided that nothing refuses a value by its
+  content: `computed` is an ordinary string to the service and to the client alike.
 
 ### Decryption
 
@@ -131,8 +129,11 @@ secret:
     administrator's DuckDB once, as any secret they create.
   - **Checks at write:**
     - A write that references `key/<name>` MUST be refused unless the writer holds `update` on that key secret.
-      Otherwise anyone allowed to create a secret could compute with a key they cannot manage.
-    - Each certificate the referencing secret lists must match one of the `keys`.
+      Otherwise anyone allowed to create a secret could compute with a key they cannot manage. This is a check of
+      permissions, not of a value.
+    - A certificate that matches none of the `keys` is not refused at write: such an unwrap is `422`, as any. The
+      owner's rule is that the application owning a type decides what its params hold; neither a service nor
+      tresor checks a value by its content.
 - **`mint+unwrap://ref+<source>`** (tresor-server): the private key read straight from a vault reference (Key Vault
   secret, OpenBao, AWS, GCP, Kubernetes), under the same allowlist as any `ref+`. It is read at each mint and never
   stored.
@@ -249,8 +250,8 @@ reaches the DuckDB process's memory.
   - `context.padding` matching, not matching, and unknown;
   - a key outside 1024-4096;
   - `tresor_unwrap_key`: not listed, a read is `404`, a grant refused; referenced without `update` on it (refused);
-    a certificate that matches none of its `keys` (refused at write);
-  - tresor refuses to write a param whose value is the marker `computed`; the service accepts any string.
+    a certificate that matches none of its `keys` (accepted at write, `422` at mint);
+  - the marker `computed` is written and stored as any string (no refusal by value).
 - **Conformance** (`test/sql/conformance/mint.test`):
   - a v1.5 vector, when its env var says the service serves v1.5;
   - no `public` on any descriptor;

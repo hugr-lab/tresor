@@ -26,7 +26,7 @@ a sqllogictest can only steer the fake through what it attaches:
                grant the node's own rights apply, for the grant's user; writes under a grant are refused
     shifty     like acting, but its discovery names another audience ("payroll-api") than the node's token has
     mint       computed params (specs/048): its own secrets (MINT_SECRETS) with an `unwrap` operation computed as a
-               known function of the input (no crypto: the client only carries bytes), public params, cache_ttl, and
+               known function of the input (no crypto: the client only carries bytes), cache_ttl, and
                every answer of the mint route on demand; mint2 is a second service of the same secrets, computing
                another function; nomint serves the same secrets without capabilities.mint
     consumers  its own secrets (consumer_secrets, specs/033), for the extensions that consume them: an s3 secret for
@@ -196,17 +196,18 @@ MINT_REALMS = {"mint", "mint2", "nomint"}
 CERTS = {"type": "VARCHAR[]", "value": ["MIIC-ONE", "MIIC-TWO"]}
 THUMBS = {"type": "VARCHAR[]", "value": ["9A1F00", "3C0700"]}
 MINT_SECRETS = {
-    # the backup key: unwrap computed, its certificates public
-    "bk": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
-           "params": {"certificates": CERTS, "thumbprints": THUMBS},
-           # a misconfigured service that shows a password: the client drops it
-           "public": {"certificates": CERTS, "thumbprints": THUMBS, "password": "shown-by-mistake"}},
+    # the backup key: unwrap computed; a consumer chooses it by scope, then checks the material's thumbprints
+    "bk": {"type": "mssql_backup_key", "scope": ["az://backups/"], "permissions": ["use"], "operations": ["unwrap"],
+           "params": {"certificates": CERTS, "thumbprints": THUMBS}},
+    # the same certificate under a shorter scope: never a candidate where bk's scope matches (specs/050)
+    "bk_shallow": {"type": "mssql_backup_key", "scope": ["az://"], "permissions": ["use"], "operations": ["unwrap"],
+                   "params": {"certificates": CERTS, "thumbprints": THUMBS}},
     # the same, and the service lets a client reuse a value for 60 s
     "bk_cached": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
-                  "params": {"certificates": CERTS}, "public": {"certificates": CERTS}, "cache_ttl": 60},
-    # an administrator's view: public shown by the service, but no use - the client drops it
+                  "params": {"certificates": CERTS}, "cache_ttl": 60},
+    # an administrator's view: no use
     "bk_admin": {"type": "mssql_backup_key", "scope": [], "permissions": ["annotate"], "operations": ["unwrap"],
-                 "params": {"certificates": CERTS}, "public": {"certificates": CERTS}},
+                 "params": {"certificates": CERTS}},
     # a material that declares a param both computed and a value: refused
     "bk_both": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "operations": ["unwrap"],
                 "params": {"unwrap": "a-value"}},
@@ -954,8 +955,6 @@ class Handler(BaseHTTPRequestHandler):
                  version=str(7 + state.get("version", 0)))
         if state.get("revoked"):
             d["permissions"] = []
-        if "public" in sec:
-            d["public"] = sec["public"]
         return d
 
     def mint_get(self, realm, rest):

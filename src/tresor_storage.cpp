@@ -1314,17 +1314,6 @@ unique_ptr<SecretEntry> TresorSecretStorage::StoreSecret(unique_ptr<const BaseSe
 	if (!ProtocolName(CanonicalName(secret->GetName().GetIdentifierName()), why)) {
 		throw InvalidInputException("tresor: a secret's name in %s %s", storage_name, why);
 	}
-	// specs/050: the marker of a computed param is the client's, never a value - a secret read back and written
-	// again would replace the service's reference with it, and the service stores any string
-	for (auto &entry : key_value->secret_map) {
-		if (entry.second.type().id() == LogicalTypeId::VARCHAR && !entry.second.IsNull() &&
-		    StringValue::Get(entry.second) == secret_compute::MARKER) {
-			throw InvalidInputException("tresor: %s's param %s is '%s', the marker of a param the service computes: "
-			                            "write the service's reference instead",
-			                            secret->GetName().GetIdentifierName(), entry.first.GetIdentifierName(),
-			                            secret_compute::MARKER);
-		}
-	}
 	auto name = ServiceName(caller, secret->GetName().GetIdentifierName());
 	auto audited = Audit("write", caller, transaction ? transaction->context : nullptr);
 	audited.Secret(name, secret->GetType().GetIdentifierName()).Called();
