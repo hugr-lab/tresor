@@ -237,23 +237,25 @@ once, then the secrets that use them:
 ```json
 PUT /v1/secrets/sql_backup
 {"type": "tresor_unwrap_key", "provider": "config",
- "params": {"keys": {"type": "VARCHAR[]", "value": ["-----BEGIN PRIVATE KEY-----\n…", "MIIG…"]}},
+ "params": {"keys": "-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----\n-----BEGIN PRIVATE KEY-----\n…"},
  "redact_keys": ["keys"]}
 
 PUT /v1/secrets/crm_backups
 {"type": "mssql_backup_key", "provider": "config", "scope": ["s3://backups/crm"],
  "params": {"certificates": {"type": "VARCHAR[]", "value": ["MIID…", "MIIE…"]},
             "thumbprints": {"type": "VARCHAR[]", "value": ["9C82…", "0F77…"]},
-            "unwrap": "mint+unwrap://key/sql_backup"},
+            "private_key": "mint+unwrap://key/sql_backup"},
  "redact_keys": []}
 ```
 
 Through tresor the same is `CREATE PERSISTENT SECRET sql_backup IN corp (TYPE tresor_unwrap_key,
-KEYS [...])`: the PEMs then pass through the administrator's DuckDB once, as any secret they create.
+KEYS '<the PEMs, one after another>')`: the PEMs then pass through the administrator's DuckDB once,
+as any secret they create.
 
 - **`tresor_unwrap_key`** (the type compares in any case) holds one parameter, `keys`: a `VARCHAR`
-  or a `VARCHAR[]`, each item a PEM (`PRIVATE KEY` or `RSA PRIVATE KEY`, unencrypted; one item may
-  hold several) or base64 DER, PKCS#8 or PKCS#1. Every key is RSA of 1024 to 4096 bits. A key that
+  (one PEM, or several one after another, as tresor sends it) or a `VARCHAR[]`, each item a PEM
+  (`PRIVATE KEY` or `RSA PRIVATE KEY`, unencrypted; one item may hold several) or base64 DER, PKCS#8
+  or PKCS#1. Every key is RSA of 1024 to 4096 bits. A key that
   is not is refused at PUT (`422 invalid_secret`), and the detail names the problem and the key's
   place in the list, never the key. A rotation is one more key in the list.
 - **It is the service's own** ([protocol](./protocol.md#descriptor)): never listed (not by
@@ -261,12 +263,16 @@ KEYS [...])`: the PEMs then pass through the administrator's DuckDB once, as any
   a grant on it is `422 invalid_secret`. An administrator writes, replaces, annotates and drops it
   as any other. A replace never changes a secret's type into or out of `tresor_unwrap_key`: drop it
   and write it again.
-- **`mint+unwrap://key/<name>`**, as the whole value of the parameter `unwrap` (a JSON string; the
-  name in any case), makes it a computed parameter: a computed parameter's value is
-  `mint+<param>://…` under its own name, so `mint+unwrap://…` in another parameter is a generator of
-  an unknown kind, refused at PUT. A typed value is a literal, and `mint++unwrap://…` is the escaped
-  literal, as for [generators](#generated-parameters). A key management service's reference
-  (`mint+unwrap://azkv/…`, `aws/…`, `gcp/…`, `vault/…`, tresor-server's) is refused at PUT.
+- **`mint+unwrap://key/<name>`**, as the value of a `VARCHAR` parameter of any name (a JSON
+  string, or a typed `{"type": "VARCHAR", "value": …}`), makes it a computed parameter: a backup
+  key's `private_key`, beside its `certificate(s)`. `unwrap` is the one operation the reference server
+  serves; another `mint+<operation>://…` is a generator of an unknown kind, refused at PUT. A key
+  management service's reference (`mint+unwrap://azkv/…`, `aws/…`, `gcp/…`, `vault/…`,
+  tresor-server's) is refused at PUT.
+- **An escaped literal** (`mint++unwrap://…`, as for [generators](#generated-parameters)) would be
+  served as the text `mint+unwrap://…`, which a client takes for a computed parameter: a PUT that
+  stores one is refused (`422 invalid_secret`, naming the parameter). A typed value is never
+  unescaped, so a typed `mint++unwrap://…` is stored and served as written.
 - **A write that references a key secret** is refused (`422 invalid_secret`) when there is no
   `tresor_unwrap_key` of that name the writer can see, or when the writer does not hold `update` on
   it (an administrator through a server whose actor policy does not pass `update`). Without that,
@@ -279,13 +285,15 @@ KEYS [...])`: the PEMs then pass through the administrator's DuckDB once, as any
   no certificate, one that does not parse, or one no key serves is written, and its unwrap is
   `422 invalid_input`, at the same cost as any. A key secret dropped later, or one whose keys no
   longer load, makes the mint `500 service_error`.
-- **The material** serves the parameter as stored (`"unwrap": "mint+unwrap://key/sql_backup"`),
+- **The material** serves the parameter as stored (`"private_key": "mint+unwrap://key/sql_backup"`),
   never resolved, with the redact keys as written; generated parameters are resolved as always. An
   operation does not make a secret `dynamic`. A descriptor carries no parameters.
-- **The mint** needs `use` (under a delegation grant the server's own), as a material read: `404`
-  for a secret the caller cannot see and for a `param` whose value is not `mint+<param>://…`,
-  `403 no_verb` (`actor_not_allowed` under a grant) without `use`. The caller needs nothing on the
-  key secret: the service reads it itself.
+- **The mint** is `{"param": "private_key", "operation": "unwrap", "input": …, "context": …}`. It
+  needs `use` (under a delegation grant the server's own), as a material read: `404` for a secret the
+  caller cannot see, and for a `param` (compared in any case) whose value is not the reference
+  `mint+<operation>://…` to the request's `operation` - a missing, empty or other operation, or a
+  parameter that is not computed; `403 no_verb` (`actor_not_allowed` under a grant) without `use`. The
+  caller needs nothing on the key secret: the service reads it itself.
 - **`unwrap`**: the input (at most 64 KiB of any operation's; 128 to 512 bytes, the key's modulus)
   is reversed from CryptoAPI's little-endian order and decrypted with RSA-OAEP, SHA-256 for both the
   hash and MGF1, no label (SQL Server 2025); then with PKCS#1 v1.5 (2017-2022) by Go's
@@ -306,20 +314,22 @@ KEYS [...])`: the PEMs then pass through the administrator's DuckDB once, as any
 - **No `cache_ttl`**: a client computes each use with a request, so a revoked grant fails the next
   mint. **No rate limit**: the reference server never answers `429` (tresor-server does).
 - **The audit** is the server's log: a `mint` line with the secret, the caller (and the actor under a
-  grant), the param, the input's SHA-256, the context (the thumbprint as sent when it is one,
+  grant), the param, the operation as sent, the input's SHA-256, the context (the thumbprint as sent when it is one,
   `context_padding`), the outcome (`ok`, `invalid_input`, `denied`, `not_found`, `error`), on `ok` the
   key's size (`key_bits`) and the padding that decrypted it, and, for the operator, the step that
   failed. Never the input or the value. These are the server's own outcomes, not the protocol's list:
   it never rate-limits, `error` is an operation it cannot serve (`500`), and a secret the caller cannot
-  see answers `404` with no line.
+  see answers `404` with no line (a mint against a `tresor_unwrap_key` has one, `not_found`).
+- **FIPS.** The server refuses to start under `GODEBUG=fips140=only`, which refuses PKCS#1 v1.5 and
+  RSA keys under 2048 bits.
 
 **Migrating from specs/048's configuration** (specs/050): `unwrap_keys` and `public_params` are gone, and a
 configuration that still has either is refused at start, naming the key. Write each former
 `unwrap_keys` entry as a `tresor_unwrap_key` secret of the same name (its PEM files' keys in `keys`),
 so `mint+unwrap://key/<name>` references keep working. Descriptors no longer carry `public`: a
 consumer chooses by scope and checks the material of each candidate. The material no longer has
-`operations`, and the service stores any value, `computed` included (the client guards against
-writing its marker back).
+`operations`: a computed parameter holds its reference (`private_key = 'mint+unwrap://…'`, no
+`unwrap` parameter), and the mint request names its `operation`.
 
 ## Identity provider setup (Keycloak)
 

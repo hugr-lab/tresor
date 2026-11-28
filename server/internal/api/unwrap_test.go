@@ -122,7 +122,7 @@ func backupKey(t *testing.T, key string, certs []string, thumbprints []string) s
 	t.Helper()
 	params := map[string]any{
 		"certificates": map[string]any{"type": "VARCHAR[]", "value": certs},
-		"unwrap":       "mint+unwrap://key/" + key,
+		"private_key":  "mint+unwrap://key/" + key,
 	}
 	if thumbprints != nil {
 		params["thumbprints"] = map[string]any{"type": "VARCHAR[]", "value": thumbprints}
@@ -135,7 +135,7 @@ func backupKey(t *testing.T, key string, certs []string, thumbprints []string) s
 
 // mintBody is a mint's body; context is thumbprint, then padding (each left out when empty).
 func mintBody(input []byte, context ...string) string {
-	body := map[string]any{"param": "unwrap", "input": base64.StdEncoding.EncodeToString(input)}
+	body := map[string]any{"param": "private_key", "operation": "unwrap", "input": base64.StdEncoding.EncodeToString(input)}
 	ctx := map[string]string{}
 	for i, key := range []string{"thumbprint", "padding"} {
 		if i < len(context) && context[i] != "" {
@@ -390,7 +390,7 @@ func TestUnwrapPaddingHint(t *testing.T) {
 		"a mismatch":       mintBody(wrapped, enc.Thumbprint, paddingV15),
 		"unknown":          mintBody(wrapped, enc.Thumbprint, "rsa-oaep"),
 		"another case":     mintBody(wrapped, enc.Thumbprint, "OAEP-SHA256"),
-		"not a string":     `{"param":"unwrap","input":"` + b64 + `","context":{"thumbprint":"` + enc.Thumbprint + `","padding":1}}`,
+		"not a string":     `{"param":"private_key","operation":"unwrap","input":"` + b64 + `","context":{"thumbprint":"` + enc.Thumbprint + `","padding":1}}`,
 		"unknown, no tp":   mintBody(wrapped, "", "v15"),
 		"mismatch, no tp":  mintBody(wrapped, "", paddingV15),
 		"a v1.5 mismatch":  mintBody(wrapV15(t, &rsaKey(t, enc.Key).PublicKey, blob(t)), enc.Thumbprint, paddingOAEP),
@@ -449,10 +449,10 @@ func TestUnwrapOneFailure(t *testing.T) {
 		"a bad padding, no thumbprint":     mintBody(reversed(badPadding)),
 		"an unknown thumbprint":            mintBody(wrapped, strings.Repeat("AB", 20)),
 		"a thumbprint that is none":        mintBody(wrapped, "not-a-thumbprint"),
-		"a thumbprint not a string":        `{"param":"unwrap","input":"` + b64 + `","context":{"thumbprint":7}}`,
-		"garbage":                          `{"param":"unwrap","input":"%%%not base64%%%"}`,
-		"base64 with a newline":            `{"param":"unwrap","input":"` + b64[:64] + `\n` + b64[64:] + `"}`,
-		"unpadded":                         `{"param":"unwrap","input":"` + strings.TrimRight(base64.StdEncoding.EncodeToString(wrapped[:100]), "=") + `"}`,
+		"a thumbprint not a string":        `{"param":"private_key","operation":"unwrap","input":"` + b64 + `","context":{"thumbprint":7}}`,
+		"garbage":                          `{"param":"private_key","operation":"unwrap","input":"%%%not base64%%%"}`,
+		"base64 with a newline":            `{"param":"private_key","operation":"unwrap","input":"` + b64[:64] + `\n` + b64[64:] + `"}`,
+		"unpadded":                         `{"param":"private_key","operation":"unwrap","input":"` + strings.TrimRight(base64.StdEncoding.EncodeToString(wrapped[:100]), "=") + `"}`,
 		"too short":                        mintBody(wrapped[:100], enc.Thumbprint),
 		"too long":                         mintBody(append(slices.Clone(wrapped), make([]byte, 200)...), enc.Thumbprint),
 		"over 64 KiB":                      mintBody(make([]byte, 70<<10), enc.Thumbprint),
@@ -767,7 +767,7 @@ func TestUnwrapPermissions(t *testing.T) {
 	}
 	// a param that is not an operation
 	for _, param := range []string{"certificates", "thumbprints", "nope"} { // none: 422 (TestUnwrapParamName)
-		r := f.do("POST", "/v1/secrets/bk/mint", f.alice, strings.Replace(body, `"param":"unwrap"`, `"param":"`+param+`"`, 1))
+		r := f.do("POST", "/v1/secrets/bk/mint", f.alice, strings.Replace(body, `"param":"private_key"`, `"param":"`+param+`"`, 1))
 		if r.status != 404 || r.problemType(t) != "not_found" {
 			t.Fatalf("param %q: %d %s", param, r.status, r.body)
 		}
@@ -809,7 +809,7 @@ func TestUnwrapMaterialNoPublic(t *testing.T) {
 	_ = json.Unmarshal([]byte(backupKey(t, "sample_enc_cert", []string{cert}, []string{enc.Thumbprint})), &body)
 	params := body["params"].(map[string]any)
 	params["password"] = "s3cr3t"
-	body["redact_keys"] = []string{"password", "unwrap"}
+	body["redact_keys"] = []string{"password", "private_key"}
 	raw, _ := json.Marshal(body)
 	f.seed("bk", string(raw), "analysts")
 	r := f.do("GET", "/v1/secrets/bk", f.alice, "")
@@ -821,10 +821,10 @@ func TestUnwrapMaterialNoPublic(t *testing.T) {
 		t.Fatalf("operations: %s", r.body)
 	}
 	// the operation's reference as stored, never resolved; the redact keys as written
-	if material["params"].(map[string]any)["unwrap"] != "mint+unwrap://key/sample_enc_cert" {
+	if material["params"].(map[string]any)["private_key"] != "mint+unwrap://key/sample_enc_cert" {
 		t.Fatalf("the operation in the params: %s", r.body)
 	}
-	if keys := redactKeys(material); !slices.Equal(keys, []string{"password", "unwrap"}) {
+	if keys := redactKeys(material); !slices.Equal(keys, []string{"password", "private_key"}) {
 		t.Fatalf("redact_keys: %v", keys)
 	}
 	if material["dynamic"] != false || material["public"] != nil {
@@ -884,7 +884,7 @@ func TestUnwrapWrites(t *testing.T) {
 	for name, body := range map[string]string{
 		"a wrong thumbprint":       backupKey(t, "sample_enc_cert", []string{cert}, []string{synth.Thumbprint}),
 		"thumbprints, not each":    backupKey(t, "pair", []string{cert, certificateB64(t, vectors[1].Certificate)}, []string{enc.Thumbprint}),
-		"no certificates":          `{"type":"mssql_backup_key","provider":"config","params":{"unwrap":"mint+unwrap://key/sample_enc_cert"}}`,
+		"no certificates":          `{"type":"mssql_backup_key","provider":"config","params":{"private_key":"mint+unwrap://key/sample_enc_cert"}}`,
 		"a certificate not base64": strings.Replace(good, cert, "%%%", 1),
 		"a certificate not DER":    strings.Replace(good, cert, base64.StdEncoding.EncodeToString([]byte("not a certificate")), 1),
 		"certificates an integer":  strings.Replace(good, `{"type":"VARCHAR[]","value":["`+cert+`"]}`, `{"type":"INTEGER","value":1}`, 1),
@@ -913,34 +913,47 @@ func TestUnwrapWrites(t *testing.T) {
 		t.Fatalf("a good write: %d %s", r.status, r.body)
 	}
 	// the singular certificate / thumbprint too, and any type
+	// the singular certificate / thumbprint too, any type, and a computed param of any name, typed too
 	single := `{"type":"other","provider":"config","params":{"certificate":"` + cert + `","thumbprint":"` +
-		strings.ToLower(enc.Thumbprint) + `","UnWrap":"mint+unwrap://key/sample_enc_cert"}}`
+		strings.ToLower(enc.Thumbprint) + `","Decrypt":{"type":"VARCHAR","value":"mint+unwrap://key/sample_enc_cert"}}}`
 	if r := f.do("PUT", "/v1/secrets/single", f.admin, single); r.status != 201 {
 		t.Fatalf("certificate, thumbprint, another type: %d %s", r.status, r.body)
 	}
 	f.do("PUT", "/v1/secrets/single/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
-	if got, r := f.mintValue("single", f.alice, mintBody(mustHex(t, enc.Wrapped), "", "", "")); got != enc.Blob {
-		t.Fatalf("the operation in another case: %d %s", r.status, r.body)
+	singleBody := strings.Replace(mintBody(mustHex(t, enc.Wrapped)), `"param":"private_key"`, `"param":"decrypt"`, 1)
+	if got, r := f.mintValue("single", f.alice, singleBody); got != enc.Blob {
+		t.Fatalf("a typed reference, under another name: %d %s", r.status, r.body)
 	}
-	// a computed param is mint+<param>:// under its own name: mint+unwrap:// under another is a generator of an
-	// unknown kind, refused as any
-	if r := f.do("PUT", "/v1/secrets/w", f.admin, strings.Replace(single, `"UnWrap"`, `"decrypt"`, 1)); r.status != 422 {
-		t.Fatalf("mint+unwrap:// under another name: %d %s", r.status, r.body)
+	if p := f.do("GET", "/v1/secrets/single", f.alice, "").json(t)["params"].(map[string]any)["Decrypt"].(map[string]any); p["value"] != "mint+unwrap://key/sample_enc_cert" {
+		t.Fatalf("a typed reference served as stored: %v", p)
 	}
-	// the marker a client shows is a value as any: the service stores any string (the client guards re-saving it)
+	// a typed reference is checked as a bare one
+	if r := f.do("PUT", "/v1/secrets/w", f.admin, strings.Replace(single, "key/sample_enc_cert", "key/nope", 1)); r.status != 422 {
+		t.Fatalf("a typed reference to no key secret: %d %s", r.status, r.body)
+	}
+	// an escaped literal served as a reference's text: a client would take it for computed - refused, by name
+	for _, value := range []string{`"mint++unwrap://key/sample_enc_cert"`, `"mint++unwrap://anything"`} {
+		r := f.do("PUT", "/v1/secrets/w", f.admin, `{"type":"other","provider":"config","params":{"note":`+value+`}}`)
+		if r.status != 422 || r.problemType(t) != "invalid_secret" || !strings.Contains(string(r.body), `\"note\"`) {
+			t.Fatalf("an escaped reference %s: %d %s", value, r.status, r.body)
+		}
+	}
+	// the service stores any other value: the former marker, an escape that is no reference, a typed escape (never
+	// unescaped), an operation the service does not serve (a generator of an unknown kind is refused, as ever)
 	for name, body := range map[string]string{
-		"as unwrap":      strings.Replace(good, `"mint+unwrap://key/sample_enc_cert"`, `"computed"`, 1),
-		"typed":          strings.Replace(good, `"mint+unwrap://key/sample_enc_cert"`, `{"type":"VARCHAR","value":"computed"}`, 1),
-		"another type":   `{"type":"other","provider":"config","params":{"certificate":"` + cert + `","unwrap":"computed"}}`,
-		"another param":  `{"type":"other","provider":"config","params":{"state":"computed"}}`,
-		"escaped op ref": `{"type":"other","provider":"config","params":{"unwrap":"mint++unwrap://key/sample_enc_cert"}}`,
+		"the marker":        strings.Replace(good, `"mint+unwrap://key/sample_enc_cert"`, `"computed"`, 1),
+		"typed marker":      strings.Replace(good, `"mint+unwrap://key/sample_enc_cert"`, `{"type":"VARCHAR","value":"computed"}`, 1),
+		"another type":      `{"type":"other","provider":"config","params":{"certificate":"` + cert + `","unwrap":"computed"}}`,
+		"another escape":    `{"type":"other","provider":"config","params":{"x":"mint++claim://sub","y":"mint+++unwrap://k"}}`,
+		"a typed escape":    `{"type":"other","provider":"config","params":{"x":{"type":"VARCHAR","value":"mint++unwrap://k"}}}`,
+		"another VARCHAR[]": `{"type":"other","provider":"config","params":{"x":{"type":"VARCHAR[]","value":["mint+unwrap://key/nope"]}}}`,
 	} {
 		if r := f.do("PUT", "/v1/secrets/m_"+strings.ReplaceAll(name, " ", "_"), f.admin, body); r.status != 201 {
 			t.Errorf("%s: %d %s", name, r.status, r.body)
 		}
 	}
-	if r := f.do("PUT", "/v1/secrets/single", f.admin, strings.Replace(single, `"mint+unwrap://key/sample_enc_cert"`, `"computed"`, 1)); r.status != 200 {
-		t.Fatalf("an operation written back as the marker: %d %s", r.status, r.body)
+	if r := f.do("PUT", "/v1/secrets/w", f.admin, `{"type":"other","provider":"config","params":{"x":"mint+sign://key/k"}}`); r.status != 422 {
+		t.Fatalf("an operation the service does not serve: %d %s", r.status, r.body)
 	}
 	// a user writes nothing
 	if r := f.do("PUT", "/v1/secrets/u", f.alice, good); r.status != 403 {
@@ -983,7 +996,7 @@ func TestUnwrapWrites(t *testing.T) {
 	if r := f.do("POST", "/v1/secrets/bk/mint", f.alice, body); r.status != 500 || r.problemType(t) != "service_error" {
 		t.Fatalf("a key secret dropped: %d %s", r.status, r.body)
 	}
-	if params := f.do("GET", "/v1/secrets/bk", f.alice, "").json(t)["params"].(map[string]any); params["unwrap"] != "mint+unwrap://key/sample_enc_cert" {
+	if params := f.do("GET", "/v1/secrets/bk", f.alice, "").json(t)["params"].(map[string]any); params["private_key"] != "mint+unwrap://key/sample_enc_cert" {
 		t.Fatalf("the material still serves the reference: %v", params)
 	}
 	if strings.Contains(f.logs.String(), "MII") {
@@ -1020,12 +1033,90 @@ func TestUnwrapParamName(t *testing.T) {
 	enc := unwrapVectors(t)[0]
 	f.seed("bk", backupKey(t, "sample_enc_cert", []string{certificateB64(t, enc.Certificate)}, []string{enc.Thumbprint}),
 		"analysts")
-	body := strings.Replace(mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint), `"unwrap"`, `"UnWrap"`, 1)
+	body := strings.Replace(mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint), `"param":"private_key"`, `"param":"Private_Key"`, 1)
 	if got, r := f.mintValue("bk", f.alice, body); got != enc.Blob {
 		t.Fatalf("a param in another case: %d %s", r.status, r.body)
 	}
 	if r := f.do("POST", "/v1/secrets/bk/mint", f.alice, `{"input":"AAAA"}`); r.status != 422 ||
 		!strings.Contains(string(r.body), "invalid_input") {
 		t.Fatalf("no param: %d %s", r.status, r.body)
+	}
+	if r := f.do("POST", "/v1/secrets/bk/mint", f.alice, `{"param":"private_key","operation":"unwrap","input":7}`); r.status != 422 ||
+		r.problemType(t) != "invalid_input" {
+		t.Fatalf("an input not a string: %d %s", r.status, r.body)
+	}
+	// the request's operation must be the one the param's value names: missing, another, or another case is 404
+	good := mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint)
+	for name, body := range map[string]string{
+		"no operation":      strings.Replace(good, `"operation":"unwrap",`, "", 1),
+		"an empty one":      strings.Replace(good, `"operation":"unwrap"`, `"operation":""`, 1),
+		"another operation": strings.Replace(good, `"operation":"unwrap"`, `"operation":"sign"`, 1),
+		"another case":      strings.Replace(good, `"operation":"unwrap"`, `"operation":"UNWRAP"`, 1),
+		"a plain param":     strings.Replace(good, `"param":"private_key"`, `"param":"unwrap"`, 1),
+		"certificates":      strings.Replace(good, `"param":"private_key"`, `"param":"certificates"`, 1),
+	} {
+		if r := f.do("POST", "/v1/secrets/bk/mint", f.alice, body); r.status != 404 || r.problemType(t) != "not_found" {
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+		}
+	}
+	// a param named unwrap holding a plain value is no computed param
+	f.seed("plain", `{"type":"mssql_backup_key","provider":"config","params":{"certificate":"`+
+		certificateB64(t, enc.Certificate)+`","unwrap":"a plain value","private_key":"not a reference"}}`, "analysts")
+	for _, param := range []string{"unwrap", "private_key"} {
+		body := strings.Replace(good, `"param":"private_key"`, `"param":"`+param+`"`, 1)
+		if r := f.do("POST", "/v1/secrets/plain/mint", f.alice, body); r.status != 404 || r.problemType(t) != "not_found" {
+			t.Errorf("a plain %s: %d %s", param, r.status, r.body)
+		}
+	}
+	if !strings.Contains(f.logs.String(), "operation=sign") {
+		t.Fatal("the audit names the request's operation")
+	}
+}
+
+// specs/050: keys as one VARCHAR holding several PEM blocks one after another (as tresor sends KEYS) - every key
+// loads, and one secret of two certificates unwraps either backup, with the thumbprint and without
+func TestUnwrapKeysOneText(t *testing.T) {
+	f := newFixture(t, "")
+	vectors := unwrapVectors(t)
+	enc, tde := vectors[0], vectors[1]
+	if !strings.HasPrefix(enc.Name, "enc_sample") || !strings.HasPrefix(tde.Name, "tde_sample") {
+		t.Fatalf("the vectors' order: %s %s", enc.Name, tde.Name)
+	}
+	pems := keyPEMs(t, enc.Key, tde.Key)
+	f.seed("both_keys", keySecret(pems[0]+pems[1]))
+	keys, err := unwrapKeysOf(map[string]json.RawMessage{"keys": json.RawMessage(jsonText(pems[0] + "\n" + pems[1]))})
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("two PEM blocks in one text: %d keys, %v", len(keys), err)
+	}
+	pemCert := string(readMint(t, tde.CertificatePEM))
+	f.seed("pair", backupKey(t, "both_keys", []string{certificateB64(t, enc.Certificate), pemCert},
+		[]string{enc.Thumbprint, tde.Thumbprint}), "analysts")
+	for _, v := range []unwrapVector{enc, tde} {
+		for _, tp := range []string{v.Thumbprint, ""} {
+			if got, r := f.mintValue("pair", f.alice, mintBody(mustHex(t, v.Wrapped), tp)); got != v.Blob {
+				t.Errorf("%s (thumbprint %q): %d %s", v.Name, tp, r.status, r.body)
+			}
+		}
+	}
+	// the other certificate's thumbprint: its key is not the one that wrapped it
+	if r := f.do("POST", "/v1/secrets/pair/mint", f.alice, mintBody(mustHex(t, enc.Wrapped), tde.Thumbprint)); r.status != 422 {
+		t.Fatalf("the other certificate's key: %d %s", r.status, r.body)
+	}
+	// a mint against the key secret's own name: 404 as a missing secret, with an audit line
+	if r := f.do("POST", "/v1/secrets/both_keys/mint", f.admin, mintBody(mustHex(t, enc.Wrapped))); r.status != 404 {
+		t.Fatalf("a mint of the key secret: %d %s", r.status, r.body)
+	}
+	if !strings.Contains(f.logs.String(), "secret=both_keys") {
+		t.Fatal("no audit line for a mint of the key secret")
+	}
+}
+
+// specs/050: the server does not start under GODEBUG=fips140=only (v1.5 and 1024-bit keys would fail at a mint)
+func TestFIPSOnlyRefused(t *testing.T) {
+	if err := fipsRefusal(true); err == nil || !strings.Contains(err.Error(), "fips140=only") {
+		t.Fatalf("enforced: %v", err)
+	}
+	if fipsRefusal(false) != nil || RuntimeSupported() != nil {
+		t.Fatal("the test runtime is not FIPS-only")
 	}
 }

@@ -1,8 +1,9 @@
 package api
 
-// Computed parameters (tresor specs/048, 050): a parameter whose whole value (a JSON string, a VARCHAR) is
-// `mint+unwrap://key/<name>` is an operation - computed by POST /v1/secrets/{name}/mint with the caller's input;
-// the material serves the reference as stored, never resolved. <name> is a secret of the service's own type
+// Computed parameters (tresor specs/048, 050): a parameter of any name whose value (a VARCHAR, bare or typed) is
+// `mint+unwrap://key/<name>` - a backup key's private_key - is computed by POST /v1/secrets/{name}/mint with the
+// caller's input and the operation its value names; the material serves the reference as stored, never resolved.
+// <name> is a secret of the service's own type
 // tresor_unwrap_key (its `keys`: RSA private keys, never listed, served or granted); of its keys, only those whose
 // public key is one of the referencing secret's certificates' are ever used. The operation is `unwrap`: SQL Server's
 // wrapped key (a backup's, a TDE database's), reversed from CryptoAPI's little-endian order, decrypted with RSA-OAEP
@@ -12,6 +13,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/fips140"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -37,8 +39,7 @@ import (
 )
 
 const (
-	unwrapParam     = "unwrap"
-	operationPrefix = "mint+" + unwrapParam + "://"
+	unwrapOperation = "unwrap"
 	maxMintInput    = 64 << 10 // the protocol's bound on any operation's input
 	minUnwrapInput  = 128      // an RSA-1024 key's wrapped key ...
 	maxUnwrapInput  = 512      // ... to an RSA-4096 key's
@@ -74,30 +75,83 @@ var thumbprintText = regexp.MustCompile(`^[0-9A-Fa-f]{40}$`)
 // decryptHook, when set (tests only), is told of every RSA decryption the mint performs, by padding.
 var decryptHook func(padding string)
 
+// RuntimeSupported refuses to serve under a Go runtime that enforces FIPS 140-3 only (GODEBUG=fips140=only, by the
+// environment, go.mod or a //go:debug line): it refuses PKCS#1 v1.5 and RSA keys under 2048 bits, which unwrap
+// serves (specs/050), so the server would fail at the first mint instead of at its start.
+func RuntimeSupported() error {
+	return fipsRefusal(fips140.Enforced())
+}
+
+func fipsRefusal(enforced bool) error {
+	if enforced {
+		return errors.New("GODEBUG fips140=only is set: the reference server does not run under it - unwrap decrypts " +
+			"PKCS#1 v1.5 and RSA keys of 1024 bits, which FIPS-only mode refuses (tresor specs/050); unset it, or use " +
+			"fips140=on")
+	}
+	return nil
+}
+
 // ownType: a type of the service's own (protocol: Descriptor) - never listed, never served as material, never
 // granted; an administrator writes, replaces, annotates and drops it as any other.
 func ownType(typ string) bool {
 	return strings.EqualFold(typ, unwrapKeyType)
 }
 
-// operationRef is a param's operation reference: a computed param's value is mint+<param>://… for its own name, and
-// the one operation is unwrap - so the param `unwrap` (any case) holding a JSON string beginning with
-// mint+unwrap:// (a typed value is a literal, as for generators; `mint++unwrap://…` is the escaped literal). Under
-// another name mint+unwrap://… is no operation: a generator of an unknown kind, refused at PUT.
-func operationRef(key string, raw json.RawMessage) (string, bool) {
-	if !strings.EqualFold(key, unwrapParam) {
-		return "", false
-	}
-	str, ok := stringParam(raw)
-	return str, ok && strings.HasPrefix(str, operationPrefix)
+// servedOperations are the operations this service computes: a param whose value is mint+<operation>://… for one of
+// them is computed, whatever its name (a backup key's private_key = 'mint+unwrap://key/<name>').
+var servedOperations = []string{unwrapOperation}
+
+// operationPrefix is an operation's reference's beginning: mint+<operation>://.
+func operationPrefix(operation string) string {
+	return "mint+" + operation + "://"
 }
 
-// operationsOf are a secret's operations: param -> reference.
-func operationsOf(params map[string]json.RawMessage) map[string]string {
-	out := map[string]string{}
+// varcharText is a param's text when it is a VARCHAR: a JSON string, or a typed {"type": "VARCHAR", "value": "…"}.
+func varcharText(raw json.RawMessage) (string, bool) {
+	if str, ok := stringParam(raw); ok {
+		return str, true
+	}
+	var typed struct {
+		Type  string          `json:"type"`
+		Value json.RawMessage `json:"value"`
+	}
+	if json.Unmarshal(raw, &typed) != nil || !strings.EqualFold(strings.TrimSpace(typed.Type), "VARCHAR") {
+		return "", false
+	}
+	return stringParam(typed.Value)
+}
+
+// operationText reads a text as an operation's reference: mint+<operation>://… for an operation the service serves.
+func operationText(text string) (operation string, ok bool) {
+	for _, op := range servedOperations {
+		if strings.HasPrefix(text, operationPrefix(op)) {
+			return op, true
+		}
+	}
+	return "", false
+}
+
+// operationRef is a param's operation reference, of any param: a VARCHAR (bare or typed) beginning with
+// mint+<operation>:// for an operation the service serves. It is served as stored and never a generator;
+// `mint++unwrap://…` is an escaped literal, which a write may not store (validOperations).
+func operationRef(raw json.RawMessage) (operation, ref string, ok bool) {
+	text, isText := varcharText(raw)
+	if !isText {
+		return "", "", false
+	}
+	operation, ok = operationText(text)
+	return operation, text, ok
+}
+
+// opRef is one param's operation and its reference.
+type opRef struct{ operation, ref string }
+
+// operationsOf are a secret's computed params: param -> its operation and reference.
+func operationsOf(params map[string]json.RawMessage) map[string]opRef {
+	out := map[string]opRef{}
 	for key, raw := range params {
-		if ref, ok := operationRef(key, raw); ok {
-			out[key] = ref
+		if op, ref, ok := operationRef(raw); ok {
+			out[key] = opRef{op, ref}
 		}
 	}
 	return out
@@ -105,7 +159,7 @@ func operationsOf(params map[string]json.RawMessage) map[string]string {
 
 // parseUnwrapRef reads mint+unwrap://key/<name>: the key secret's name.
 func parseUnwrapRef(ref string) (string, error) {
-	rest := strings.TrimPrefix(ref, operationPrefix)
+	rest := strings.TrimPrefix(ref, operationPrefix(unwrapOperation))
 	for _, kind := range unwrapKMS {
 		if strings.HasPrefix(rest, kind) {
 			return "", fmt.Errorf("names a key in a key management service (mint+unwrap://%s…), which the reference "+
@@ -367,16 +421,31 @@ func unwrapKeysFor(keys []*rsa.PrivateKey, certs []*x509.Certificate) []unwrapKe
 // service's own syntax) to a tresor_unwrap_key secret the writer holds `update` on (as the permissions compute it for
 // this caller: a key secret it cannot manage is not its to compute with). Nothing else of the secret's values is
 // checked - its certificates and thumbprints are its type's, not the service's: an unwrap they do not serve is the
-// mint's invalid_input. The refusal names params, never values.
+// mint's invalid_input. Nor may a param store an escaped literal (mint++unwrap://…) that is served as a reference's
+// text: a client would take it for a computed param. The refusal names params, never values.
 func (s *Server) validOperations(c *auth.Caller, params map[string]json.RawMessage) error {
-	ops := operationsOf(params)
-	keys := make([]string, 0, len(ops))
-	for key := range ops {
+	keys := make([]string, 0, len(params))
+	for key := range params {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		name, err := parseUnwrapRef(ops[key])
+		if str, ok := stringParam(params[key]); ok && strings.HasPrefix(str, generatorPrefix+"+") {
+			if _, literal, _ := parseValue(str); literal != "" {
+				if op, served := operationText(literal); served {
+					return fmt.Errorf("parameter %q is an escaped literal served as %s…, which a client takes for "+
+						"a computed parameter: write the reference, or another value", key, operationPrefix(op))
+				}
+			}
+		}
+	}
+	ops := operationsOf(params)
+	for _, key := range keys {
+		op, ok := ops[key]
+		if !ok {
+			continue
+		}
+		name, err := parseUnwrapRef(op.ref)
 		if err != nil {
 			return fmt.Errorf("parameter %q %v", key, err)
 		}
@@ -412,26 +481,28 @@ func validOwnType(current *store.Secret, typ string, params map[string]json.RawM
 // --- the mint --------------------------------------------------------------------------------------------------
 
 type mintRequest struct {
-	Param   string                     `json:"param"`
-	Input   string                     `json:"input"`
-	Context map[string]json.RawMessage `json:"context"`
+	Param     string                     `json:"param"`
+	Operation string                     `json:"operation"`
+	Input     string                     `json:"input"`
+	Context   map[string]json.RawMessage `json:"context"`
 }
 
 // mintSecret is POST /v1/secrets/{name}/mint: `use` as for the material (under a delegation grant the server's
-// own), a param whose value is a mint+unwrap:// reference (any other is 404), and the operation's value for the
-// input - or the one invalid_input. No cache_ttl: every use is a request, so a revoked grant fails the next.
+// own), a param whose value is the reference mint+<operation>://… to the request's operation (any other is 404), and
+// the operation's value for the input - or the one invalid_input. No cache_ttl: every use is a request, so a revoked grant fails the next.
 func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	sec, verbs, ok := s.visible(w, r, c, r.PathValue("name"))
 	if !ok {
 		return
 	}
+	audit := mintAudit{secret: sec.Name}
+	defer func() { s.auditMint(c, &audit) }()
 	if ownType(sec.Type) { // the service's own: as a missing secret, as its material read is
+		audit.outcome, audit.reason = "not_found", "a secret of the service's own type"
 		problem(w, http.StatusNotFound, "not_found", fmt.Sprintf("no secret %q", sec.Name))
 		return
 	}
-	audit := mintAudit{secret: sec.Name}
-	defer func() { s.auditMint(c, &audit) }()
 	if !slices.Contains(verbs, "use") {
 		audit.outcome = "denied"
 		s.refuse(w, c, "use")
@@ -440,7 +511,7 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxMintBody+1))
 	var req mintRequest
 	if err != nil || len(raw) > maxMintBody || json.Unmarshal(raw, &req) != nil {
-		audit.outcome, audit.reason = "invalid_input", "the body is not {param, input, context?}"
+		audit.outcome, audit.reason = "invalid_input", "the body is not {param, operation, input, context?}"
 		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
 		return
 	}
@@ -449,21 +520,23 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
 		return
 	}
-	// params compare as DuckDB's keys do: case-insensitively (a client sends them lower-cased)
+	// params compare as DuckDB's keys do: case-insensitively (a client sends them lower-cased); the param's value must
+	// be the reference to the request's operation, which this service serves - anything else (no operation, another,
+	// a param that is not computed) is not found
 	var ref string
 	declared := false
 	for key, value := range operationsOf(sec.Params) {
 		if strings.EqualFold(key, req.Param) {
-			ref, declared = value, true
+			ref, declared = value.ref, value.operation == req.Operation
 			break
 		}
 	}
+	audit.param, audit.operation = req.Param, req.Operation
 	if !declared {
 		audit.outcome = "not_found"
 		problem(w, http.StatusNotFound, "not_found", "the secret has no such computed parameter")
 		return
 	}
-	audit.param = req.Param
 	name, err := parseUnwrapRef(ref)
 	if err != nil {
 		audit.outcome, audit.reason = "error", "the stored operation does not parse"
@@ -498,15 +571,15 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 
 // mintAudit is a mint's audit line (protocol: Computed parameters): never the input or the value.
 type mintAudit struct {
-	secret, param, input, thumbprint, hint, outcome, reason string
+	secret, param, operation, input, thumbprint, hint, outcome, reason string
 	// on ok: the key's size and the padding that decrypted it
 	keyBits int
 	padding string
 }
 
 func (s *Server) auditMint(c *auth.Caller, a *mintAudit) {
-	attrs := []any{"secret", a.secret, "subject", c.Owner(), "param", a.param, "input", a.input,
-		"thumbprint", a.thumbprint, "outcome", a.outcome}
+	attrs := []any{"secret", a.secret, "subject", c.Owner(), "param", a.param, "operation", a.operation,
+		"input", a.input, "thumbprint", a.thumbprint, "outcome", a.outcome}
 	if a.hint != "" {
 		attrs = append(attrs, "context_padding", a.hint)
 	}

@@ -112,7 +112,7 @@ func generatorsOf(typ, provider string, params map[string]json.RawMessage) (map[
 	sort.Strings(keys) // the same error for the same secret
 	for _, key := range keys {
 		str, ok := stringParam(params[key])
-		if _, operation := operationRef(key, params[key]); !ok || operation { // an operation is no generator (unwrap.go)
+		if _, _, operation := operationRef(params[key]); !ok || operation { // an operation is no generator (unwrap.go)
 			continue
 		}
 		gen, _, err := parseValue(str)
