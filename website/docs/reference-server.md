@@ -269,10 +269,13 @@ as any secret they create.
   serves; another `mint+<operation>://…` is a generator of an unknown kind, refused at PUT. A key
   management service's reference (`mint+unwrap://azkv/…`, `aws/…`, `gcp/…`, `vault/…`,
   tresor-server's) is refused at PUT.
-- **An escaped literal** (`mint++unwrap://…`, as for [generators](#generated-parameters)) would be
-  served as the text `mint+unwrap://…`, which a client takes for a computed parameter: a PUT that
-  stores one is refused (`422 invalid_secret`, naming the parameter). A typed value is never
-  unescaped, so a typed `mint++unwrap://…` is stored and served as written.
+- **The reserved form.** A served `VARCHAR` reading `mint+<op>://…` (`<op>` of `[a-z0-9_-]`) is
+  what a client takes for a computed parameter, so a PUT is refused (`422 invalid_secret`, naming the
+  parameter, never its value) when a parameter would be served so without being a reference to
+  `unwrap`: an escaped literal (`mint++<op>://…`, as for [generators](#generated-parameters)), or a
+  typed `VARCHAR` of another operation (`{"type": "VARCHAR", "value": "mint+sign://…"}`). A bare
+  generator (`mint+claim://…`) is resolved at read, never served as written, and a typed
+  `mint++…` is never unescaped. Two parameter names that differ only in case are refused too.
 - **A write that references a key secret** is refused (`422 invalid_secret`) when there is no
   `tresor_unwrap_key` of that name the writer can see, or when the writer does not hold `update` on
   it (an administrator through a server whose actor policy does not pass `update`). Without that,

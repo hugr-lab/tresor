@@ -72,8 +72,13 @@ func TestGeneratorValidation(t *testing.T) {
 // the escape: a literal beginning with mint+ is stored as mint++…, served with one + dropped; not dynamic
 func TestGeneratorEscape(t *testing.T) {
 	f := newFixture(t, "")
+	// served as mint+<op>://…, the form the protocol reserves for a computed param's reference: refused (specs/050)
+	if r := f.do("PUT", "/v1/secrets/lit", f.admin, `{"type":"http","provider":"config",
+		"params":{"bearer_token":"mint++claim://sub"}}`); r.status != 422 || r.problemType(t) != "invalid_secret" {
+		t.Fatalf("an escaped literal of the reserved form: %d %s", r.status, r.body)
+	}
 	r := f.do("PUT", "/v1/secrets/lit", f.admin, `{"type":"http","provider":"config","scope":["https://lit.example"],
-		"params":{"bearer_token":"mint++claim://sub","other":"mint+++x","plain":"mint"},"redact_keys":["bearer_token"]}`)
+		"params":{"bearer_token":"mint++claim:sub","other":"mint+++x","plain":"mint"},"redact_keys":["bearer_token"]}`)
 	if r.status != 201 || r.json(t)["dynamic"] != false {
 		t.Fatalf("an escaped literal: %d %s", r.status, r.body)
 	}
@@ -82,7 +87,7 @@ func TestGeneratorEscape(t *testing.T) {
 	if params == nil {
 		t.Fatalf("material: %d %s", r.status, r.body)
 	}
-	if params["bearer_token"] != "mint+claim://sub" || params["other"] != "mint++x" || params["plain"] != "mint" {
+	if params["bearer_token"] != "mint+claim:sub" || params["other"] != "mint++x" || params["plain"] != "mint" {
 		t.Fatalf("one + dropped: %v", params)
 	}
 	if body["expires_at"] != nil || len(redactKeys(body)) != 1 {

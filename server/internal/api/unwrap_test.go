@@ -931,21 +931,37 @@ func TestUnwrapWrites(t *testing.T) {
 	if r := f.do("PUT", "/v1/secrets/w", f.admin, strings.Replace(single, "key/sample_enc_cert", "key/nope", 1)); r.status != 422 {
 		t.Fatalf("a typed reference to no key secret: %d %s", r.status, r.body)
 	}
-	// an escaped literal served as a reference's text: a client would take it for computed - refused, by name
-	for _, value := range []string{`"mint++unwrap://key/sample_enc_cert"`, `"mint++unwrap://anything"`} {
+	// the reserved form mint+<op>://… (any op): what would be served as it without being a reference this service
+	// computes is refused, naming the param, never the value - an escaped literal of any op (served unescaped), a
+	// typed VARCHAR of an op it does not serve (a literal, served as written)
+	for name, value := range map[string]string{
+		"an escaped unwrap":       `"mint++unwrap://key/sample_enc_cert"`,
+		"an escaped unwrap, junk": `"mint++unwrap://anything"`,
+		"an escaped claim":        `"mint++claim://sub"`,
+		"an escaped login":        `"mint++login://x"`,
+		"an escaped op of digits": `"mint++a-b_9://x"`,
+		"a typed sign":            `{"type":"VARCHAR","value":"mint+sign://key/k"}`,
+		"a typed login":           `{"type":"varchar","value":"mint+login://x"}`,
+		"a typed claim":           `{"type":"VARCHAR","value":"mint+claim://sub"}`,
+	} {
 		r := f.do("PUT", "/v1/secrets/w", f.admin, `{"type":"other","provider":"config","params":{"note":`+value+`}}`)
 		if r.status != 422 || r.problemType(t) != "invalid_secret" || !strings.Contains(string(r.body), `\"note\"`) {
-			t.Fatalf("an escaped reference %s: %d %s", value, r.status, r.body)
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+		}
+		op := value[strings.Index(value, "mint+")+5 : strings.Index(value, "://")]
+		if strings.Contains(string(r.body), strings.TrimLeft(op, "+")+"://") {
+			t.Errorf("%s: the refusal quotes the value: %s", name, r.body)
 		}
 	}
-	// the service stores any other value: the former marker, an escape that is no reference, a typed escape (never
-	// unescaped), an operation the service does not serve (a generator of an unknown kind is refused, as ever)
+	// the service stores any other value: the former marker, an escape that is not of the reserved form, a typed
+	// escape (never unescaped), a typed reference's text in a list, upper case (no op)
 	for name, body := range map[string]string{
 		"the marker":        strings.Replace(good, `"mint+unwrap://key/sample_enc_cert"`, `"computed"`, 1),
 		"typed marker":      strings.Replace(good, `"mint+unwrap://key/sample_enc_cert"`, `{"type":"VARCHAR","value":"computed"}`, 1),
 		"another type":      `{"type":"other","provider":"config","params":{"certificate":"` + cert + `","unwrap":"computed"}}`,
-		"another escape":    `{"type":"other","provider":"config","params":{"x":"mint++claim://sub","y":"mint+++unwrap://k"}}`,
+		"another escape":    `{"type":"other","provider":"config","params":{"y":"mint+++unwrap://k","z":"mint++Claim://x","w":"mint++x"}}`,
 		"a typed escape":    `{"type":"other","provider":"config","params":{"x":{"type":"VARCHAR","value":"mint++unwrap://k"}}}`,
+		"typed, no op":      `{"type":"other","provider":"config","params":{"x":{"type":"VARCHAR","value":"mint+Sign://k"}}}`,
 		"another VARCHAR[]": `{"type":"other","provider":"config","params":{"x":{"type":"VARCHAR[]","value":["mint+unwrap://key/nope"]}}}`,
 	} {
 		if r := f.do("PUT", "/v1/secrets/m_"+strings.ReplaceAll(name, " ", "_"), f.admin, body); r.status != 201 {
@@ -1077,6 +1093,16 @@ func TestUnwrapParamName(t *testing.T) {
 	}
 	if !strings.Contains(f.logs.String(), "operation=sign") {
 		t.Fatal("the audit names the request's operation")
+	}
+	// two params equal under case folding: refused at PUT, since the mint finds a param in any case
+	for name, params := range map[string]string{
+		"a reference and a value": `"private_key":"mint+unwrap://key/sample_enc_cert","Private_Key":"x"`,
+		"two values":              `"host":"a","HOST":"b"`,
+	} {
+		r := f.do("PUT", "/v1/secrets/dup", f.admin, `{"type":"mssql_backup_key","provider":"config","params":{`+params+`}}`)
+		if r.status != 422 || r.problemType(t) != "invalid_secret" || !strings.Contains(string(r.body), "differ only in case") {
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+		}
 	}
 }
 

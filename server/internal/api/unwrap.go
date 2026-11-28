@@ -143,6 +143,39 @@ func operationRef(raw json.RawMessage) (operation, ref string, ok bool) {
 	return operation, text, ok
 }
 
+// reservedForm is the text a client takes for a computed param's reference, whatever the operation (the protocol
+// reserves it): mint+<op>://….
+var reservedForm = regexp.MustCompile(`^mint\+[a-z0-9_-]+://`)
+
+// reservedServed refuses a param that would be served as the reserved form without being a reference to an
+// operation this service serves: a bare escaped literal (mint++<op>://…, served unescaped), or a typed VARCHAR
+// (a literal, served as written) of an operation it does not serve. A bare mint+<op>://… is a generator, resolved
+// at read and never served as written (or refused at PUT as an unknown one); a reference to a served operation is
+// a computed param. The refusal names the param, never its value.
+func reservedServed(key string, raw json.RawMessage) error {
+	if str, ok := stringParam(raw); ok {
+		if !strings.HasPrefix(str, generatorPrefix+"+") {
+			return nil
+		}
+		if _, literal, _ := parseValue(str); reservedForm.MatchString(literal) {
+			return fmt.Errorf("parameter %q is an escaped literal served as mint+<operation>://…, the form a client "+
+				"takes for a computed parameter: write a reference to an operation the service serves (%s), or "+
+				"another value", key, strings.Join(servedOperations, ", "))
+		}
+		return nil
+	}
+	text, ok := varcharText(raw)
+	if !ok || !reservedForm.MatchString(text) {
+		return nil
+	}
+	if _, served := operationText(text); !served {
+		return fmt.Errorf("parameter %q is a VARCHAR of the form mint+<operation>://…, which a client takes for a "+
+			"computed parameter, for an operation this service does not serve (it serves %s)", key,
+			strings.Join(servedOperations, ", "))
+	}
+	return nil
+}
+
 // opRef is one param's operation and its reference.
 type opRef struct{ operation, ref string }
 
@@ -421,8 +454,9 @@ func unwrapKeysFor(keys []*rsa.PrivateKey, certs []*x509.Certificate) []unwrapKe
 // service's own syntax) to a tresor_unwrap_key secret the writer holds `update` on (as the permissions compute it for
 // this caller: a key secret it cannot manage is not its to compute with). Nothing else of the secret's values is
 // checked - its certificates and thumbprints are its type's, not the service's: an unwrap they do not serve is the
-// mint's invalid_input. Nor may a param store an escaped literal (mint++unwrap://…) that is served as a reference's
-// text: a client would take it for a computed param. The refusal names params, never values.
+// mint's invalid_input. Nor may a param store what would be served as the reserved form mint+<op>://… without being
+// a reference this service computes (reservedServed): a client takes any such text for a computed param. The
+// refusal names params, never values.
 func (s *Server) validOperations(c *auth.Caller, params map[string]json.RawMessage) error {
 	keys := make([]string, 0, len(params))
 	for key := range params {
@@ -430,13 +464,8 @@ func (s *Server) validOperations(c *auth.Caller, params map[string]json.RawMessa
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if str, ok := stringParam(params[key]); ok && strings.HasPrefix(str, generatorPrefix+"+") {
-			if _, literal, _ := parseValue(str); literal != "" {
-				if op, served := operationText(literal); served {
-					return fmt.Errorf("parameter %q is an escaped literal served as %s…, which a client takes for "+
-						"a computed parameter: write the reference, or another value", key, operationPrefix(op))
-				}
-			}
+		if err := reservedServed(key, params[key]); err != nil {
+			return err
 		}
 	}
 	ops := operationsOf(params)
