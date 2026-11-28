@@ -1,0 +1,53 @@
+# Spec 049: tresor 0.2.0 - computed parameters, SPIFFE, TOKEN_FILE, for DuckDB 2.0.0
+
+- **Status**: accepted (the release PR; the tag and the publishing follow, each on the owner's word)
+- **Date**: 2026-11-28
+- **Author**: hugr lab
+- **Asked by**: the owner (2026-11-28), after specs/048 merged and its end-to-end check with mssql-extension passed
+
+## Summary
+
+The second feature release, run by specs/039's checklist. What it carries since 0.1.1:
+- a value the service computes for the caller (specs/048), whose first use is mssql-extension's encrypted backups;
+- a SPIFFE workload's login (specs/046);
+- `TOKEN_FILE` (specs/047);
+- windows_arm64 builds.
+
+It is a minor version because these are features. The protocol stays **version 1**: specs/048's additions
+(`capabilities.mint`, `operations`, `public`, the mint resource) are advertised in discovery and may be ignored by a
+client or a service, as protocol.md's banner allows.
+
+## Steps
+
+1. **This PR**:
+   - CHANGELOG's *Unreleased* becomes `[0.2.0] - 2026-11-28`, with specs/048's entry and the compare links;
+   - the docs' status and `tresor_version()`'s example say 0.2.0;
+   - `description.yml` says `version: "0.2.0"` and adds two lines to its extended description: computed parameters,
+     and SPIFFE and the token file among the pipelines' logins. `repo.ref` stays at v0.1.1's commit until the tag.
+2. **The gate** (039 item 4):
+   - CI on main at the merged commit is green, macOS included (it runs on push);
+   - `scripts/ci/test_keycloak.sh` with real duckdb-acl (`acl_checkout.sh`) passes;
+   - `make wasm_eh` built by hand loads in DuckDB-wasm (`scripts/ci/test_wasm.sh`);
+   - the Distribution build of main is green on every platform.
+
+   Already checked for 048:
+   - the Keycloak conformance run, including `mint.test`;
+   - tresor-server's conformance run against tresor main f6cbfd0, 126 assertions, none skipped;
+   - the end-to-end read of mssql's `enc_sample.bak`, `tde_sample.bak` and `tde_sample_xpress.bak` through the
+     reference server (2026-11-28): mssql-extension feat/087 against tresor built at its DuckDB pin; the rows match
+     the reads with local keys, and a revoked `use` is refused before any mint.
+3. **The tag `v0.2.0`** goes on the merged commit, and then the Distribution build of the tag runs:
+   `SELECT tresor_version()` on its artifact must answer `v0.2.0`. pages.yml then snapshots the docs as 0.2.0.
+   If the tag is later than 2026-11-28, that date moves in CHANGELOG and here.
+4. **`repo.ref`** becomes the tagged commit's full SHA (a small PR, as for 0.1.1).
+5. **Publishing**: a PR to duckdb/community-extensions updating `extensions/tresor/description.yml`, with the version
+   and `repo.ref` set to that SHA. Their CI builds DuckDB v2.0.0 (d54cbbe, our pin), where the tests that need a
+   service skip on `require-env`. There is no `ref_next`.
+6. **After publishing**, tell the mssql-extension and tresor-server sessions. hugr-node re-pins to the tag's commit
+   in its own session.
+
+Steps 3 to 5 are outward and cannot be undone: each waits for the owner's word.
+
+## Testing
+
+The gate above.
