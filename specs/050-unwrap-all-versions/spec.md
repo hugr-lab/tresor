@@ -1,6 +1,6 @@
 # Spec 050: `unwrap` for every SQL Server backup - PKCS#1 v1.5, RSA 1024, EKM keys; a service that knows no types
 
-- **Status**: accepted (EKM measured; only 2017's fixtures are open, see *Open*)
+- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; 2017's fixtures open, see *Open*)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
