@@ -5,7 +5,7 @@
 require-env TRESOR_TEST_PORT
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 # https is the default: the fake speaks http, so without INSECURE_HTTP the TLS handshake fails
 statement error

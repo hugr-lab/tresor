@@ -4,7 +4,7 @@
 
 # a loadable that is not linked is invisible to `require` - loaded by build path, the runner's pattern
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 query I
 SELECT tresor_version() IS NOT NULL;

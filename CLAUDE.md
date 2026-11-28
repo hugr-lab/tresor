@@ -91,8 +91,8 @@ cd web && npm ci && npm test                                               # the
 `duckdb_extension_statically_link()` or `STATICALLY_LINK_EXTENSIONS` names), on purpose: the test shell
 must not contain it, or no test could prove that `ATTACH 'tresor:…'` loads the installed extension. So
 `require tresor` does not work — load by build path
-(`LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension'`), or
-`INSTALL tresor FROM '__BUILD_DIRECTORY__/repository'` into `SET extension_directories = [...]`
+(`LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension'`), or
+`INSTALL tresor FROM '{BUILD_DIRECTORY}/repository'` into `SET extension_directories = [...]`
 (`extension_directory` is deprecated on 2.0). In gate tests set `autoload_known_extensions = false`.
 A script that reads the duckdb CLI's output passes `-no-agent`: under an AI agent (`CLAUDECODE`) the 2.0 CLI
 changes its output format.

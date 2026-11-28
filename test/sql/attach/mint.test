@@ -7,7 +7,7 @@ require-env TRESOR_TEST_PORT
 require httpfs
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 statement ok
 CALL enable_logging('tresor');
@@ -181,7 +181,7 @@ SELECT count(*) FROM duckdb_logs WHERE message LIKE '%bad-input-1234%';
 foreach answer 401 403 403-actor
 
 statement error
-SELECT corp.mint('bk_answers', 'unwrap', '${answer}'::BLOB);
+SELECT corp.mint('bk_answers', 'unwrap', '{answer}'::BLOB);
 ----
 <REGEX>:.*Permission Error.*
 
@@ -190,7 +190,7 @@ endloop
 foreach answer 403-mint 403-other 500 503 429 418 not-base64 empty huge
 
 statement error
-SELECT corp.mint('bk_answers', 'unwrap', '${answer}'::BLOB);
+SELECT corp.mint('bk_answers', 'unwrap', '{answer}'::BLOB);
 ----
 <REGEX>:.*IO Error.*
 

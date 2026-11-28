@@ -8,13 +8,13 @@
 # isolated extension directory, into which the build's own artifact is installed.
 
 statement ok
-SET extension_directories = ['__TEST_DIR__/tresor_extensions'];
+SET extension_directories = ['{TEST_DIR}/tresor_extensions'];
 
 statement ok
 SET autoload_known_extensions = false;
 
 statement ok
-INSTALL tresor FROM '__BUILD_DIRECTORY__/repository';
+INSTALL tresor FROM '{BUILD_DIRECTORY}/repository';
 
 query I
 SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'tresor';

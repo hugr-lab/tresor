@@ -5,7 +5,7 @@
 require-env TRESOR_TEST_PORT
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 # the flows themselves are tested here: no login is remembered (specs/012 - remember.test covers that)
 statement ok

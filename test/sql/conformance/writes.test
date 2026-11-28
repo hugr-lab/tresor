@@ -14,7 +14,7 @@ require-env TRESOR_CONFORMANCE_CLIENT_ID
 require-env TRESOR_CONFORMANCE_CLIENT_SECRET
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 statement ok
 CREATE SECRET conformance_login (TYPE tresor, SCOPE 'tresor:{TRESOR_CONFORMANCE_HOST}',

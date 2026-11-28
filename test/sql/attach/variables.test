@@ -9,7 +9,7 @@ require httpfs
 require acl_stub
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 statement ok
 SET tresor_audit_level = 'all';

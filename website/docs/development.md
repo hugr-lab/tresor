@@ -33,7 +33,7 @@ distribution build compiles none of them.
 
 tresor is never statically linked: the test shell does not contain it, so a test can prove that an
 `ATTACH 'tresor:…'` loads the installed extension by itself. Tests load it by build path
-(`LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension'`) or install it from the
+(`LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension'`) or install it from the
 build's local repository.
 
 ## wasm and the web helper

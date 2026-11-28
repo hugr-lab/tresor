@@ -13,7 +13,7 @@ statement ok
 SET autoinstall_known_extensions = false;
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor_embedder/tresor_embedder.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor_embedder/tresor_embedder.duckdb_extension';
 
 # the embedder's own part, registered after LoadTresorCore
 query I
