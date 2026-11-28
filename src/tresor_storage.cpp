@@ -875,7 +875,8 @@ vector<Descriptor> TresorSecretStorage::Refresh(const Caller &caller) {
 unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &caller, View &view, const Descriptor &d,
                                                              optional_ptr<CatalogTransaction> transaction,
                                                              const string &kind,
-                                                             optional_ptr<vector<string>> operations) {
+                                                             optional_ptr<vector<string>> operations,
+                                                             optional_ptr<int> failed_status) {
 	auto now = NowSeconds();
 	optional_ptr<ClientContext> context = transaction ? transaction->context : nullptr;
 	unique_ptr<const BaseSecret> hit;
@@ -919,6 +920,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 	} catch (std::exception &ex) {
 		audited.Failed(ex);
 		throw;
+	}
+	if (failed_status) {
+		*failed_status = response.status; // what the service answered, for a caller that tells failures apart
 	}
 	if (response.status == 403 && ProblemType(response.body) == "mint_refused") {
 		// a token for the caller the IdP would not mint (specs/010): the lookup fails with the reason, rather
@@ -982,21 +986,22 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 	auto listed_operations = yyjson_obj_get(root, "operations");
 	if (listed_operations && !yyjson_is_null(listed_operations)) {
 		if (!yyjson_is_arr(listed_operations)) {
-			throw IOException("tresor: the secret %s of %s came with operations that are not a list", d.name,
-			                  caller.session->Info().host);
+			throw InvalidInputException("tresor: the secret %s of %s came with operations that are not a list", d.name,
+			                            caller.session->Info().host);
 		}
 		auto capabilities = caller.session->Info().capabilities;
 		auto mint = capabilities.find("mint");
 		if (mint == capabilities.end() || !mint->second) {
-			throw IOException("tresor: the secret %s of %s declares computed params, but the service does not "
-			                  "serve them (capabilities.mint)",
-			                  d.name, caller.session->Info().host);
+			throw InvalidInputException(
+			    "tresor: the secret %s of %s declares computed params, but the service does not "
+			    "serve them (capabilities.mint)",
+			    d.name, caller.session->Info().host);
 		}
 		for (auto &operation : StrList(listed_operations)) {
 			auto lowered = StringUtil::Lower(operation);
 			if (secret->secret_map.find(Identifier(lowered)) != secret->secret_map.end()) {
-				throw IOException("tresor: the secret %s of %s declares %s both a param and computed", d.name,
-				                  caller.session->Info().host, operation);
+				throw InvalidInputException("tresor: the secret %s of %s declares %s both a param and computed", d.name,
+				                            caller.session->Info().host, operation);
 			}
 			secret->secret_map[Identifier(lowered)] = Value(secret_compute::MARKER);
 			declared.push_back(lowered);
@@ -1134,7 +1139,13 @@ vector<SecretEntry> TresorSecretStorage::AllSecrets(optional_ptr<CatalogTransact
 				secret->secret_map[Identifier(param.first)] = std::move(param.second);
 			}
 			auto deserialize = DeserializerOf(db, secret->GetType());
-			out.push_back(EntryOf(AsType(deserialize, std::move(secret))));
+			unique_ptr<const BaseSecret> listed;
+			try {
+				listed = AsType(deserialize, secret->Clone());
+			} catch (std::exception &) {
+				listed = std::move(secret); // listing never fails: the key-value secret, as without public params
+			}
+			out.push_back(EntryOf(std::move(listed)));
 		}
 	}
 	return out;

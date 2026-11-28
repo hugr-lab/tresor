@@ -144,6 +144,7 @@ private:
 	//! A computed value the service let the caller reuse (specs/048: `cache_ttl`).
 	struct MintCached {
 		string secret;
+		string version;
 		int64_t valid_until = 0;
 		uint64_t order = 0;
 		unique_ptr<secret_compute::ComputedValue> value; // wiped when it goes
@@ -171,7 +172,8 @@ private:
 	//! refresh) when it calls the service; a cache hit is counted, not emitted.
 	unique_ptr<const BaseSecret> MaterialOf(const Caller &caller, View &view, const Descriptor &descriptor,
 	                                        optional_ptr<CatalogTransaction> transaction, const string &kind = "lookup",
-	                                        optional_ptr<vector<string>> operations = nullptr);
+	                                        optional_ptr<vector<string>> operations = nullptr,
+	                                        optional_ptr<int> failed_status = nullptr);
 	//! Compute's body: throws what it does not map itself.
 	bool ComputeFor(ClientContext &context, const secret_compute::ComputeRequest &request,
 	                secret_compute::ComputedValue &out, secret_compute::ComputeError &error);

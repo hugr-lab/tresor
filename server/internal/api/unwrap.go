@@ -381,7 +381,20 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
 		return
 	}
-	ref, declared := operationsOf(sec.Params)[req.Param]
+	if req.Param == "" {
+		audit.outcome, audit.reason = "invalid_input", "the body names no param"
+		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
+		return
+	}
+	// params compare as DuckDB's keys do: case-insensitively (a client sends them lower-cased)
+	var ref string
+	declared := false
+	for key, value := range operationsOf(sec.Params) {
+		if strings.EqualFold(key, req.Param) {
+			ref, declared = value, true
+			break
+		}
+	}
 	if !declared {
 		audit.outcome = "not_found"
 		problem(w, http.StatusNotFound, "not_found", "the secret declares no such operation")
@@ -458,19 +471,28 @@ func unwrap(keys []unwrapKey, input string, mintContext map[string]json.RawMessa
 	}
 	audit.input = "sha256:" + hex.EncodeToString(sum[:])
 	plan := keys
+	// a decoy for an input that names no usable key: one of the input's size when there is one, so the time of the
+	// answer does not tell an unknown thumbprint from a bad input
+	decoy := keys[:1]
+	for i, k := range keys {
+		if k.key.Size() == len(wrapped) {
+			decoy = keys[i : i+1]
+			break
+		}
+	}
 	if rawTP, has := mintContext["thumbprint"]; has {
 		var tp string
 		if json.Unmarshal(rawTP, &tp) != nil || !thumbprintText.MatchString(tp) {
 			audit.thumbprint = "(not a thumbprint)"
 			fail("the context's thumbprint is not one")
-			plan = keys[:1] // a decoy
+			plan = decoy
 		} else {
 			tp = strings.ToUpper(tp)
 			audit.thumbprint = tp
 			i := slices.IndexFunc(keys, func(k unwrapKey) bool { return k.thumbprint == tp })
 			if i < 0 {
 				fail("the context's thumbprint is none of the secret's certificates")
-				plan = keys[:1] // a decoy
+				plan = decoy
 			} else {
 				plan = keys[i : i+1]
 			}

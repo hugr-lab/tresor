@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <map>
+#include <stdexcept>
 
 // A computed param (specs/048): a value the service computes from the caller's bytes - a backup key's unwrap of a
 // wrapped content key - served by POST /v1/secrets/{name}/mint, never part of the material. A consumer reaches it
@@ -32,6 +33,7 @@ namespace {
 
 constexpr idx_t MAX_INPUT_BYTES = 64 * 1024; // the protocol's bound; a service caps each operation lower
 constexpr idx_t MAX_CACHED_PER_VIEW = 256;
+constexpr int64_t MAX_CACHE_TTL_SECONDS = 86400; // a value reused no longer than a day, whatever the service says
 
 int64_t NowSeconds() {
 	return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -178,8 +180,13 @@ bool TresorSecretStorage::Compute(ClientContext &context, const ComputeRequest &
 		}
 	} catch (std::exception &ex) {
 		// in tresor's words: an exception's text may quote the service or the IdP, never the input (none carries it)
-		error.Set(KindOf(ex), "tresor: computing " + request.param + " of the secret " + request.secret + " in " +
-		                          storage_name + ": " + ErrorData(ex).RawMessage());
+		auto kind = KindOf(ex);
+		try {
+			error.Set(kind, "tresor: computing " + request.param + " of the secret " + request.secret + " in " +
+			                    storage_name + ": " + ErrorData(ex).RawMessage());
+		} catch (...) {
+			error.Set(kind, "tresor: computing a secret param failed");
+		}
 	} catch (...) {
 		error.Set(ComputeErrorKind::FAILED, "tresor: computing a secret param failed");
 	}
@@ -240,7 +247,17 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 			view->materials.erase(d.name);
 		}
 		vector<string> operations;
-		auto material = MaterialOf(caller, *view, d, &transaction, "lookup", &operations);
+		int status = 0;
+		unique_ptr<const BaseSecret> material;
+		try {
+			material = MaterialOf(caller, *view, d, &transaction, "lookup", &operations, &status);
+		} catch (IOException &ex) {
+			if (status == 0 || status == 429 || status == 502 || status == 503 || status == 504) {
+				throw; // unreachable, or down for now: UNAVAILABLE
+			}
+			// a material the service answered but will not serve (403 mint_refused, 500, no params): FAILED
+			throw std::runtime_error(ErrorData(ex).RawMessage());
+		}
 		if (!material) {
 			return -1; // gone, or no longer the caller's to use
 		}
@@ -259,13 +276,27 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 	// the cache, only where the service allowed it (cache_ttl): this caller's view, never another's
 	auto digest = Sha256Hex(request.input);
 	std::map<string, string> context_sorted(request.context.begin(), request.context.end());
-	string key = d.name + '\0' + d.version + '\0' + param + '\0' + digest;
+	// every part length-prefixed: no two (secret, version, param, input, context) share a key
+	auto part = [](const string &text) {
+		return std::to_string(text.size()) + ":" + text;
+	};
+	string key = part(d.name) + part(d.version) + part(param) + part(digest);
 	for (auto &entry : context_sorted) {
-		key += '\0' + entry.first + '=' + entry.second;
+		key += part(entry.first) + part(entry.second);
 	}
 	auto now = NowSeconds();
 	{
 		lock_guard<mutex> guard(lock);
+		if (Serves(caller, *view)) {
+			// what can no longer be served goes now, wiped: expired, or of a version or secret the list no longer
+			// names
+			for (auto it = view->mints.begin(); it != view->mints.end();) {
+				auto listed = std::find_if(list.begin(), list.end(), [&](const Descriptor &other) {
+					return other.name == it->second.secret && other.version == it->second.version;
+				});
+				it = it->second.valid_until <= now || listed == list.end() ? view->mints.erase(it) : std::next(it);
+			}
+		}
 		auto cached = Serves(caller, *view) ? view->mints.find(key) : view->mints.end();
 		if (cached != view->mints.end() && cached->second.valid_until > now && cached->second.value) {
 			out.Set(cached->second.value->Data(), cached->second.value->Size());
@@ -293,7 +324,10 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		response = caller.Call("POST", "/v1/secrets/" + EncodePathSegment(d.name) + "/mint", body);
 	} catch (InvalidInputException &ex) {
 		audited.Failed(ex);
-		// the service refused the renewed login (a 401 after the retry): the caller is not let in
+		if (Current() != caller.session) {
+			return Fail(error, ComputeErrorKind::NOT_COMPUTED, "tresor: " + storage_name + " is detached");
+		}
+		// the service refused the renewed login (a 401 after the retry), or it was logged off: not let in
 		return Fail(error, ComputeErrorKind::DENIED, "tresor: computing " + what + ": " + ErrorData(ex).RawMessage());
 	} catch (std::exception &ex) {
 		audited.Failed(ex);
@@ -305,8 +339,15 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 	};
 	if (response.status != 200) {
 		audited.Answer(response);
-		auto type = ReasonCode(response);
-		if (response.status == 401 || (response.status == 403 && type != "mint_refused")) {
+		string type;
+		{
+			JsonDoc problem_doc(response.body);
+			auto problem_type = problem_doc.Root() && yyjson_is_obj(problem_doc.Root())
+			                        ? yyjson_obj_get(problem_doc.Root(), "type")
+			                        : nullptr;
+			type = problem_type && yyjson_is_str(problem_type) ? yyjson_get_str(problem_type) : "";
+		}
+		if (response.status == 401 || (response.status == 403 && (type == "no_verb" || type == "actor_not_allowed"))) {
 			return Fail(error, ComputeErrorKind::DENIED, problem());
 		}
 		if (response.status == 404) {
@@ -322,7 +363,10 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		}
 		return Fail(error, ComputeErrorKind::FAILED, problem());
 	}
-	JsonDoc doc(response.body);
+	// the body holds the value: wiped once read, as the decoded bytes are
+	WipedString answer;
+	answer.bytes = std::move(response.body);
+	JsonDoc doc(answer.bytes);
 	auto root = doc.Root();
 	auto value = root && yyjson_is_obj(root) ? yyjson_obj_get(root, "value") : nullptr;
 	WipedString decoded;
@@ -347,6 +391,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 	audited.Ok();
 	auto ttl = root ? yyjson_obj_get(root, "cache_ttl") : nullptr;
 	int64_t cache_ttl = ttl && yyjson_is_int(ttl) ? yyjson_get_sint(ttl) : 0;
+	cache_ttl = MinValue<int64_t>(cache_ttl, MAX_CACHE_TTL_SECONDS);
 	if (cache_ttl > 0) {
 		lock_guard<mutex> guard(lock);
 		if (Serves(caller, *view)) {
@@ -364,6 +409,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 			}
 			MintCached entry;
 			entry.secret = d.name;
+			entry.version = d.version;
 			entry.valid_until = now + cache_ttl;
 			entry.order = ++view->mint_order;
 			entry.value = make_uniq<ComputedValue>();

@@ -292,7 +292,8 @@ unwrap_keys:
 - **The audit** is the server's log: a `mint` line with the secret, the caller (and the actor under a
   grant), the param, the input's SHA-256, the thumbprint as sent (when it is one), the outcome (`ok`,
   `invalid_input`, `denied`, `not_found`, `error`) and, for the operator, the step that failed. Never
-  the input or the value.
+  the input or the value. These are the server's own outcomes, not the protocol's list: it never rate-limits,
+  `error` is an operation it cannot serve (`500`), and a secret the caller cannot see answers `404` with no line.
 
 ## Identity provider setup (Keycloak)
 

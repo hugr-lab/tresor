@@ -282,7 +282,7 @@ func TestUnwrapPermissions(t *testing.T) {
 		t.Fatalf("no token: %d %s", r.status, r.body)
 	}
 	// a param that is not an operation
-	for _, param := range []string{"certificates", "thumbprints", "nope", ""} {
+	for _, param := range []string{"certificates", "thumbprints", "nope"} { // none: 422 (TestUnwrapParamName)
 		r := f.do("POST", "/v1/secrets/bk/mint", f.alice, strings.Replace(body, `"param":"unwrap"`, `"param":"`+param+`"`, 1))
 		if r.status != 404 || r.problemType(t) != "not_found" {
 			t.Fatalf("param %q: %d %s", param, r.status, r.body)
@@ -480,5 +480,21 @@ func TestUnwrapWrites(t *testing.T) {
 	}
 	if ops := g.do("GET", "/v1/secrets/gone", g.alice, "").json(t)["operations"]; ops == nil {
 		t.Fatal("the material still names the operation")
+	}
+}
+
+// the param compares case-insensitively (a client sends it lower-cased); a body naming none is invalid_input
+func TestUnwrapParamName(t *testing.T) {
+	f := newMintFixture(t)
+	enc := unwrapVectors(t)[0]
+	f.seed("bk", backupKey(t, "sample_enc_cert", []string{certificateB64(t, enc.Certificate)}, []string{enc.Thumbprint}),
+		"analysts")
+	body := strings.Replace(mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint), `"unwrap"`, `"UnWrap"`, 1)
+	if got, r := f.mintValue("bk", f.alice, body); got != enc.Blob {
+		t.Fatalf("a param in another case: %d %s", r.status, r.body)
+	}
+	if r := f.do("POST", "/v1/secrets/bk/mint", f.alice, `{"input":"AAAA"}`); r.status != 422 ||
+		!strings.Contains(string(r.body), "invalid_input") {
+		t.Fatalf("no param: %d %s", r.status, r.body)
 	}
 }

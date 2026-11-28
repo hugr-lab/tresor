@@ -224,7 +224,7 @@ ANSWERS = {  # bk_answers: an input that names an answer gets it
     b"401": (401, "unauthenticated"), b"403": (403, "no_verb"), b"403-actor": (403, "actor_not_allowed"),
     b"403-mint": (403, "mint_refused"), b"404": (404, "not_found"), b"422": (422, "invalid_input"),
     b"429": (429, "rate_limited"), b"500": (500, "service_error"), b"503": (503, "service_unavailable"),
-    b"418": (418, "teapot"),
+    b"418": (418, "teapot"), b"403-other": (403, "a_type_of_its_own"),
 }
 
 # --- the consumers' realm (specs/033) ---------------------------------------------------------------------

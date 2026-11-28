@@ -187,7 +187,7 @@ SELECT corp.mint('bk_answers', 'unwrap', '${answer}'::BLOB);
 
 endloop
 
-foreach answer 403-mint 500 503 429 418 not-base64 empty huge
+foreach answer 403-mint 403-other 500 503 429 418 not-base64 empty huge
 
 statement error
 SELECT corp.mint('bk_answers', 'unwrap', '${answer}'::BLOB);
