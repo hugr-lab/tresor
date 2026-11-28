@@ -2,6 +2,9 @@
 package config
 
 import (
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +26,49 @@ type Config struct {
 	// CORSOrigins are the web pages' origins allowed to call the API from a browser (tresor specs/020: DuckDB-wasm in
 	// a web application). Empty: no CORS answers, browsers refuse every cross-origin call.
 	CORSOrigins []string `yaml:"cors_origins"`
+	// UnwrapKeys are the RSA private keys a computed parameter `mint+unwrap://key/<name>` unwraps with (tresor
+	// specs/048), by name: PEM files, each holding one or more keys (a rotated certificate's keys under one name).
+	// Read at load; a secret's certificates choose which of a name's keys may serve it. With any, discovery
+	// advertises capabilities.mint.
+	UnwrapKeys map[string]PEMFiles `yaml:"unwrap_keys"`
+	// Unwrap are UnwrapKeys' keys as loaded, by name.
+	Unwrap map[string][]*rsa.PrivateKey `yaml:"-"`
+	// PublicParams are, by a secret's type, the params its descriptor shows (tresor specs/048 `public`); a type
+	// named here takes this list over the built-in one (mssql_backup_key: certificates and thumbprints, and the
+	// singular certificate and thumbprint).
+	PublicParams map[string][]string `yaml:"public_params"`
+}
+
+// PEMFiles are one or more PEM files: a path, or a list of them.
+type PEMFiles []string
+
+// UnmarshalYAML takes a path or a list of paths.
+func (p *PEMFiles) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*p = PEMFiles{node.Value}
+		return nil
+	}
+	var list []string
+	if err := node.Decode(&list); err != nil {
+		return errors.New("a PEM file's path, or a list of paths")
+	}
+	*p = list
+	return nil
+}
+
+// builtinPublic are the public params of a type no public_params entry names.
+var builtinPublic = map[string][]string{
+	"mssql_backup_key": {"certificates", "thumbprints", "certificate", "thumbprint"},
+}
+
+// PublicParamsOf are a type's public params: the configuration's for the type, else the built-in ones.
+func (c *Config) PublicParamsOf(typ string) []string {
+	for t, params := range c.PublicParams {
+		if strings.EqualFold(t, typ) {
+			return params
+		}
+	}
+	return builtinPublic[strings.ToLower(typ)]
 }
 
 // TLS names the certificate the server serves with; empty means plain http (loopback only).
@@ -177,6 +223,21 @@ func (c *Config) validate() error {
 				i, origin)
 		}
 	}
+	if err := c.loadUnwrapKeys(); err != nil {
+		return err
+	}
+	for typ, params := range c.PublicParams {
+		if strings.TrimSpace(typ) == "" {
+			return errors.New("public_params: a type's name is empty")
+		}
+		seen := map[string]bool{}
+		for _, p := range params {
+			if strings.TrimSpace(p) == "" || seen[p] {
+				return fmt.Errorf("public_params.%s: a param's name is empty, or given twice", typ)
+			}
+			seen[p] = true
+		}
+	}
 	if len(c.Issuers) == 0 {
 		return errors.New("at least one issuer is required")
 	}
@@ -249,6 +310,69 @@ func (c *Config) validate() error {
 		}
 	}
 	return nil
+}
+
+// loadUnwrapKeys reads unwrap_keys' files: RSA private keys in PEM (PKCS#1 or PKCS#8, unencrypted; a certificate
+// beside them is skipped), at least one per name, 1024-4096 bits. An error names the file, never a key's content.
+func (c *Config) loadUnwrapKeys() error {
+	c.Unwrap = map[string][]*rsa.PrivateKey{}
+	for name, files := range c.UnwrapKeys {
+		if name == "" || strings.ContainsAny(name, "/?#") || strings.TrimSpace(name) != name {
+			return fmt.Errorf("unwrap_keys: %q - a name has no '/', '?', '#' and no whitespace at an edge", name)
+		}
+		if len(files) == 0 {
+			return fmt.Errorf("unwrap_keys.%s: no PEM file", name)
+		}
+		for _, file := range files {
+			keys, err := readRSAKeys(file)
+			if err != nil {
+				return fmt.Errorf("unwrap_keys.%s: %s %w", name, file, err)
+			}
+			c.Unwrap[name] = append(c.Unwrap[name], keys...)
+		}
+	}
+	return nil
+}
+
+func readRSAKeys(file string) ([]*rsa.PrivateKey, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, errors.New("cannot be read")
+	}
+	var keys []*rsa.PrivateKey
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			break
+		}
+		var key any
+		switch block.Type {
+		case "RSA PRIVATE KEY":
+			key, err = x509.ParsePKCS1PrivateKey(block.Bytes)
+		case "PRIVATE KEY":
+			key, err = x509.ParsePKCS8PrivateKey(block.Bytes)
+		case "CERTIFICATE":
+			continue
+		default:
+			return nil, fmt.Errorf("holds a PEM block %q: unencrypted RSA private keys are expected", block.Type)
+		}
+		if err != nil {
+			return nil, errors.New("holds a private key that does not parse")
+		}
+		rsaKey, ok := key.(*rsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("holds a private key that is not RSA")
+		}
+		if rsaKey.N.BitLen() < 1024 || rsaKey.Size() > 512 {
+			return nil, errors.New("holds an RSA key outside 1024-4096 bits")
+		}
+		keys = append(keys, rsaKey)
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("holds no PEM private key")
+	}
+	return keys, nil
 }
 
 func checkPrincipal(p string) error {

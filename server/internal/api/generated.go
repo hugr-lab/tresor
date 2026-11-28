@@ -112,7 +112,7 @@ func generatorsOf(typ, provider string, params map[string]json.RawMessage) (map[
 	sort.Strings(keys) // the same error for the same secret
 	for _, key := range keys {
 		str, ok := stringParam(params[key])
-		if !ok {
+		if _, operation := operationRef(params[key]); !ok || operation { // an operation is no generator (unwrap.go)
 			continue
 		}
 		gen, _, err := parseValue(str)
@@ -163,7 +163,8 @@ func (s *Server) validGenerators(typ, provider string, params map[string]json.Ra
 // (zero: none named).
 func (s *Server) material(r *http.Request, c *auth.Caller, sec *store.Secret) (map[string]json.RawMessage,
 	[]string, time.Time, *mintProblem) {
-	redact := slices.Clone(sec.RedactKeys)
+	ops := operationsOf(sec.Params) // served by the mint only (specs/048): never in params nor in redact_keys
+	redact := slices.DeleteFunc(slices.Clone(sec.RedactKeys), func(k string) bool { _, op := ops[k]; return op })
 	if redact == nil {
 		redact = []string{}
 	}
@@ -175,6 +176,9 @@ func (s *Server) material(r *http.Request, c *auth.Caller, sec *store.Secret) (m
 	}
 	out := make(map[string]json.RawMessage, len(sec.Params)+1)
 	for key, raw := range sec.Params {
+		if _, op := ops[key]; op {
+			continue
+		}
 		if str, ok := stringParam(raw); ok && strings.HasPrefix(str, generatorPrefix) {
 			if _, literal, _ := parseValue(str); gens[key] == nil {
 				raw, _ = json.Marshal(literal)

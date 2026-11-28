@@ -19,3 +19,8 @@ policy:
   admins: [role:secrets_admin, client:etl]
   actors:                                    # servers that may act for users (specs/007, 009)
     - {principal: client:acl-node, verbs: [use, create, update, delete, annotate, grant]}   # admins manage through it
+# computed parameters (tresor specs/048): the conformance suite's backup key - both test certificates' keys of
+# mssql-extension's public vectors (test/data/mint, test-only), under one name; test_keycloak.sh puts the
+# repository's root for @ROOT@
+unwrap_keys:
+  conformance_backup: ["@ROOT@/test/data/mint/sample_enc_cert.key.pem", "@ROOT@/test/data/mint/sample_tde_cert.key.pem"]
