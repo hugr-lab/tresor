@@ -23,7 +23,7 @@ FROM 's3://lake/sales/*.parquet';                      -- found by scope, like a
 Everything on this site works today (in a browser, with DuckDB-wasm on 2.0 - see
 [In a web application](./web.md)): attaching, the logins of people (from any client) and of
 services and pipelines, the secrets in DuckDB's lookup, writes and grants, variables, dynamic
-secrets, computed parameters, acting for duckdb-acl's sessions and the audit. Released: tresor 0.2.0,
+secrets, acting for duckdb-acl's sessions and the audit. Released: tresor 0.1.1,
 for DuckDB 2.0.0 (`INSTALL tresor FROM community;`), and the [protocol](./protocol.md) is version 1.
 :::
 

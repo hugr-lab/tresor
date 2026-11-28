@@ -4,7 +4,7 @@
 extension:
   name: tresor
   description: "Your company login, your role's secrets: S3, Postgres, APIs and more from a secrets service, with nothing on the laptop."
-  version: "0.2.0"
+  version: "0.1.1"
   language: "C++"
   build: "cmake"
   license: "MIT"
@@ -15,8 +15,7 @@ extension:
 
 repo:
   github: "hugr-lab/tresor"
-  # v0.1.1's commit until v0.2.0 is tagged; then the commit the tag v0.2.0 points at (a SHA rather than the tag name:
-  # a tag can be moved)
+  # v0.1.1 - the commit the tag v0.1.1 points at (a SHA rather than the tag name: a tag can be moved)
   ref: b2937ac5f901908cf0de179a9027e133c6b3b37f
 
 docs:
@@ -50,13 +49,8 @@ docs:
     httpfs refreshes S3 credentials on its own. Variables work too: `SET motherduck_token = corp.variable(...)`.
 
     **Pipelines without passwords.** Jobs log in as themselves: GitHub Actions OIDC, Kubernetes service
-    accounts, Azure managed identities, a SPIFFE workload's JWT-SVID, a private key, a token file the platform
-    rotates - no stored secret at all. dbt-duckdb works through its profile.
-
-    **Keys that never leave the service.** Some values are computed by the service, not handed out: for an
-    encrypted SQL Server backup, the service unwraps the backup's key with the certificate's private key it
-    holds, and only the unwrapped key comes back. Another extension asks for it through a neutral contract,
-    knowing nothing of tresor; the private key never reaches the laptop.
+    accounts, Azure managed identities, a private key - no stored secret at all. dbt-duckdb works through
+    its profile.
 
     **Inside your own application.** Python, Go, Rust, Java and DuckDB-wasm in the browser: an app that
     already signed its user in hands tresor that same token (`tresor_web_token`) and each renewal - no second

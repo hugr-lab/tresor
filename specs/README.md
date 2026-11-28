@@ -66,4 +66,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [046](046-spiffe-node-identity/spec.md) | a node proves itself with SPIFFE - a JWT-SVID as its federated assertion (a spike) | implemented |
 | [047](047-token-file/spec.md) | TOKEN_FILE - the service's bearer token from a file a platform rotates (SPIFFE path B) | implemented |
 | [048](048-mint-input/spec.md) | a computed parameter - a value the service computes from the caller's bytes (a backup key's unwrap), behind a storage-neutral contract; public params in descriptors | implemented |
-| [049](049-release-0.2.0/spec.md) | tresor 0.2.0 - computed parameters, SPIFFE, TOKEN_FILE, for DuckDB 2.0.0 | accepted |
+| [049](049-release-0.2.0/spec.md) | tresor 0.2.0 - computed parameters, SPIFFE, TOKEN_FILE, for DuckDB 2.0.0 | withdrawn |

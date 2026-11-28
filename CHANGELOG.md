@@ -7,12 +7,6 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-11-28
-
-A secrets service computes values for the caller (specs/048), workloads log in with SPIFFE (specs/046), and a token
-can come from a file the platform rotates (specs/047). The protocol is still version 1: what 0.2.0 adds is advertised
-in discovery, and a client or service may ignore it.
-
 ### Added
 
 - **Computed parameters** (specs/048): the service computes a parameter's value from the caller's bytes, and the
@@ -163,7 +157,6 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.1.1...HEAD
 [0.1.1]: https://github.com/hugr-lab/tresor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hugr-lab/tresor/releases/tag/v0.1.0

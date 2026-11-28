@@ -1,6 +1,7 @@
 # Spec 049: tresor 0.2.0 - computed parameters, SPIFFE, TOKEN_FILE, for DuckDB 2.0.0
 
-- **Status**: accepted (the release PR; the tag and the publishing follow, each on the owner's word)
+- **Status**: withdrawn (2026-11-28) - the tag v0.2.0 was deleted before any publishing; a release comes once
+  computed parameters work end to end (see *Withdrawn*)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28), after specs/048 merged and its end-to-end check with mssql-extension passed
@@ -68,3 +69,24 @@ therefore describe what tresor does, and claim neither a released consumer nor K
 ## Testing
 
 The gate above.
+
+## Withdrawn (2026-11-28)
+
+The owner withdrew the release: no half-finished release. Computed parameters were in the client, but no release used
+them end to end. mssql-extension's consumer (its spec 087) and tresor-server's mint were unreleased, and the protocol's
+`unwrap` was OAEP only, so SQL Server 2017-2022 backups (PKCS#1 v1.5) could not be read at all.
+
+What was undone:
+- The tag v0.2.0 (on 3be179e, a GitHub-only tag; no GitHub Release, no community PR) was deleted.
+- The docs were redeployed, so their root is 0.1.1 again.
+- The repo.ref PR (#98) was closed.
+- CHANGELOG is back to *Unreleased*; the docs and description.yml say 0.1.1.
+
+The review's text fixes stay: no KMS claim, README, the audit's vocabulary.
+
+The next release waits for:
+- specs/050 (v1.5 in `unwrap`);
+- the consumer and the service released with it;
+- an agreed acceptance run on 2017-2025 backups through tresor-server, both directly and under a duckdb-acl session.
+
+The version number will be decided then.
