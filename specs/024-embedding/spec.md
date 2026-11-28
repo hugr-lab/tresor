@@ -122,3 +122,10 @@ entry: the same rules on tokens, the keychain and material (CLAUDE.md "Key rules
 - hugr-node: `set(TRESOR_EMBEDDED ON)`, `include(<tresor>/tresor_sources.cmake)`, `${TRESOR_SOURCES}` in its
   sources, `tresor_configure_targets(...)`, `LoadTresorCore(loader)` in its entry; tresor's `vcpkg.json` (openssl)
   in its manifest.
+
+## Addendum (2026-11-28): the check reads files only
+
+ext-common v0.17.0 adds a directory, `contracts/test/`. `tresor_check_shared_headers` globbed `contracts/*` with
+directories included, and on Linux `file(SHA256)` of a directory fails, so hugr-node's configure broke (its spec
+049). macOS hashes a directory as an empty file and passed. The glob now lists files only (`LIST_DIRECTORIES false`),
+as acl-otel's check does. Proven by hugr-node's Linux CI on this commit.
