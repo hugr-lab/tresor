@@ -542,8 +542,22 @@ type secretBody struct {
 	Comment    *string                    `json:"comment"`
 }
 
-// validParams: every value a string or {type, value} (protocol, Material).
+// validParams: every value a string or {type, value} (protocol, Material); no two names equal under case folding
+// (DuckDB's keys are case-insensitive, and the mint finds a param in any case).
 func validParams(params map[string]json.RawMessage, redact []string) error {
+	names := make([]string, 0, len(params))
+	for key := range params {
+		names = append(names, key)
+	}
+	slices.Sort(names)
+	for i, key := range names { // as the mint compares them: strings.EqualFold
+		for _, other := range names[i+1:] {
+			if strings.EqualFold(key, other) {
+				return fmt.Errorf("parameters %q and %q differ only in case: a secret's parameter names are "+
+					"case-insensitive", key, other)
+			}
+		}
+	}
 	for key, raw := range params {
 		if key == "" {
 			return errors.New("an empty parameter name")
