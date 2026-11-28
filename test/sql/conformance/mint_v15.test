@@ -1,0 +1,88 @@
+# name: test/sql/conformance/mint_v15.test
+# description: duckdb-secrets/1 conformance - unwrap of PKCS#1 v1.5 keys, SQL Server 2019 and 2022 (specs/050)
+# group: [conformance]
+
+# v1.5 is optional for a service: set TRESOR_CONFORMANCE_MINT_V15 for one that decrypts it. The service holds
+# TRESOR_CONFORMANCE_MINT_V15_SECRET, an mssql_backup_key with unwrap computed, listing the certificates of
+# TRESOR_CONFORMANCE_MINT_V15_DIR (test/data/mint/v15: <ver>__enc_cert.cer, <ver>__tde_cert.cer, and for each vector
+# <ver>__<name>.wrapped.bin with its .plaintextkeyblob.bin; a TDE DEK is wrapped by tde_cert, a backup key by enc_cert).
+require-env TRESOR_CONFORMANCE_MINT_V15
+
+require-env TRESOR_CONFORMANCE_MINT_V15_SECRET
+
+require-env TRESOR_CONFORMANCE_MINT_V15_DIR
+
+require-env TRESOR_CONFORMANCE_HOST
+
+require-env TRESOR_CONFORMANCE_INSECURE
+
+require-env TRESOR_CONFORMANCE_ISSUER
+
+require-env TRESOR_CONFORMANCE_CLIENT_ID
+
+require-env TRESOR_CONFORMANCE_CLIENT_SECRET
+
+require httpfs
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET conformance_login (TYPE tresor, SCOPE 'tresor:{TRESOR_CONFORMANCE_HOST}',
+    FLOW 'client_credentials', CLIENT_ID '{TRESOR_CONFORMANCE_CLIENT_ID}',
+    CLIENT_SECRET '{TRESOR_CONFORMANCE_CLIENT_SECRET}', ISSUER '{TRESOR_CONFORMANCE_ISSUER}');
+
+statement ok
+ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS svc (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE});
+
+statement ok
+CREATE TABLE vectors AS
+SELECT regexp_extract(w.filename, '([0-9]{4})__([^/]*)\.wrapped\.bin$', 1) AS version,
+       regexp_extract(w.filename, '([0-9]{4})__([^/]*)\.wrapped\.bin$', 2) AS name,
+       w.content AS wrapped, p.content AS value, upper(sha1(c.content)) AS thumbprint,
+       upper(sha1(o.content)) AS other
+FROM read_blob('{TRESOR_CONFORMANCE_MINT_V15_DIR}/*.wrapped.bin') w
+JOIN read_blob('{TRESOR_CONFORMANCE_MINT_V15_DIR}/*.plaintextkeyblob.bin') p
+  ON p.filename = replace(w.filename, '.wrapped.bin', '.plaintextkeyblob.bin')
+JOIN read_blob('{TRESOR_CONFORMANCE_MINT_V15_DIR}/*.cer') c
+  ON c.filename = regexp_extract(w.filename, '^(.*/[0-9]{4})__', 1)
+                  || CASE WHEN regexp_extract(w.filename, '__(tde)[^/]*__', 1) = 'tde' THEN '__tde_cert.cer' ELSE '__enc_cert.cer' END
+JOIN read_blob('{TRESOR_CONFORMANCE_MINT_V15_DIR}/*.cer') o
+  ON o.filename = regexp_extract(w.filename, '^(.*/[0-9]{4})__', 1)
+                  || CASE WHEN regexp_extract(w.filename, '__(tde)[^/]*__', 1) = 'tde' THEN '__enc_cert.cer' ELSE '__tde_cert.cer' END;
+
+# ten vectors: three backup keys and two TDE DEKs per version
+query II
+SELECT count(*), count(DISTINCT version) FROM vectors;
+----
+10	2
+
+# every one unwraps to its PLAINTEXTKEYBLOB, by its thumbprint
+query I
+SELECT count(*) FROM vectors
+WHERE hex(svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped, MAP {'thumbprint': thumbprint}))
+      = hex(value);
+----
+10
+
+# a vector under the other certificate's thumbprint: the one answer, as for any input that does not compute
+statement error
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped, MAP {'thumbprint': other})
+FROM vectors WHERE version = '2019' AND name LIKE 'enc_aes_128%';
+----
+<REGEX>:.*Invalid Input Error.*invalid_input.*
+
+# a padding hint that does not match the input: the same answer
+statement error
+SELECT svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped,
+    MAP {'thumbprint': thumbprint, 'padding': 'oaep-sha256'})
+FROM vectors WHERE version = '2022' AND name LIKE 'tde256%';
+----
+<REGEX>:.*Invalid Input Error.*invalid_input.*
+
+query I
+SELECT hex(svc.mint('{TRESOR_CONFORMANCE_MINT_V15_SECRET}', 'unwrap', wrapped,
+    MAP {'thumbprint': thumbprint, 'padding': 'pkcs1v15'})) = hex(value)
+FROM vectors WHERE version = '2022' AND name LIKE 'tde256%';
+----
+true

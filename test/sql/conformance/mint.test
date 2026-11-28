@@ -6,7 +6,8 @@
 # The service holds, of type mssql_backup_key with unwrap computed: TRESOR_CONFORMANCE_MINT_SECRET (one certificate,
 # whose SHA-1 thumbprint is TRESOR_CONFORMANCE_MINT_THUMBPRINT), TRESOR_CONFORMANCE_MINT_PAIR (that one and the one
 # of TRESOR_CONFORMANCE_MINT_THUMBPRINT2), both usable by the conformance client, and TRESOR_CONFORMANCE_MINT_NOUSE,
-# which it sees but may not use. _INPUT / _VALUE (and _INPUT2 / _VALUE2) are a wrapped key as the backup stores it
+# which it sees but may not use. TRESOR_CONFORMANCE_MINT_KEYS is the key secret they reference (a service's own type,
+# never listed). _INPUT / _VALUE (and _INPUT2 / _VALUE2) are a wrapped key as the backup stores it
 # and its PLAINTEXTKEYBLOB, in hex (scripts/ci/test_keycloak.sh: mssql-extension's vectors, test/data/mint).
 require-env TRESOR_CONFORMANCE_MINT
 
@@ -15,6 +16,8 @@ require-env TRESOR_CONFORMANCE_MINT_SECRET
 require-env TRESOR_CONFORMANCE_MINT_PAIR
 
 require-env TRESOR_CONFORMANCE_MINT_NOUSE
+
+require-env TRESOR_CONFORMANCE_MINT_KEYS
 
 require-env TRESOR_CONFORMANCE_MINT_THUMBPRINT
 
@@ -57,17 +60,23 @@ SELECT tresor_secret_param('{TRESOR_CONFORMANCE_MINT_SECRET}', 'unwrap');
 ----
 VARCHAR computed
 
-# the descriptor shows the public params to a caller with use - and none to one without
+# a descriptor carries no params (specs/050): a consumer chooses by scope and checks what it fetches
 query I
-SELECT contains(upper(public['thumbprints']), upper('{TRESOR_CONFORMANCE_MINT_THUMBPRINT}'))
-FROM svc.secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_SECRET}';
+SELECT secret_string LIKE '%thumbprints%' OR secret_string LIKE '%certificates%'
+FROM duckdb_secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_SECRET}';
 ----
-true
+false
 
+# the key secret is of the service's own type: never listed, never material
 query I
-SELECT cardinality(public) FROM svc.secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_NOUSE}';
+SELECT count(*) FROM svc.secrets() WHERE name = '{TRESOR_CONFORMANCE_MINT_KEYS}';
 ----
 0
+
+statement error
+SELECT tresor_secret_param('{TRESOR_CONFORMANCE_MINT_KEYS}', 'keys');
+----
+<REGEX>:.*(not found|no secret|does not exist|lists no).*
 
 # the unwrap of a known vector, with its thumbprint and without (one certificate: the service may try its key)
 query I

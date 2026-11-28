@@ -294,3 +294,34 @@ DROP PERSISTENT SECRET in_a_transaction FROM corp;
 
 statement ok
 DROP PERSISTENT SECRET by_default FROM corp;
+
+# --- tresor_unwrap_key (specs/050): the service's own key secret, written through tresor ----------------------------
+
+# never DuckDB's memory or local file, which would keep the keys
+statement error
+CREATE SECRET uk_local (TYPE tresor_unwrap_key, KEYS ['-----BEGIN PRIVATE KEY-----']);
+----
+only IN an attached tresor service
+
+statement error
+CREATE PERSISTENT SECRET uk_file (TYPE tresor_unwrap_key, KEYS ['-----BEGIN PRIVATE KEY-----']);
+----
+only IN an attached tresor service
+
+statement error
+CREATE PERSISTENT SECRET uk_empty IN corp (TYPE tresor_unwrap_key, KEYS []);
+----
+KEYS is required
+
+statement ok
+CREATE PERSISTENT SECRET uk IN corp (TYPE tresor_unwrap_key, KEYS ['-----BEGIN PRIVATE KEY-----one', '-----BEGIN PRIVATE KEY-----two']);
+
+# written as a list, and redacted even from tresor_secret_param (this fake lists it back; a real service never lists
+# its own types)
+query I
+SELECT tresor_secret_param('uk', 'keys');
+----
+VARCHAR[] <redacted>
+
+statement ok
+DROP PERSISTENT SECRET uk FROM corp;

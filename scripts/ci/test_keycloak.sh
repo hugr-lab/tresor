@@ -130,12 +130,28 @@ for role in nodes analysts; do
 		exit 1
 	}
 done
-# computed parameters (specs/048): the reference server serves them (another service under test says so itself, with
-# TRESOR_CONFORMANCE_MINT=1 and TRESOR_CONFORMANCE_MINT_REF, what computes unwrap in it with both certificates' keys
-# of test/data/mint). Three mssql_backup_key secrets: one certificate, two, and one the etl service may not use
-[ -z "${TRESOR_SERVER_CMD:-}" ] && export TRESOR_CONFORMANCE_MINT=1
+# computed parameters (specs/048, 050): the reference server serves them, and v1.5 (another service under test says so
+# itself, with TRESOR_CONFORMANCE_MINT=1 and TRESOR_CONFORMANCE_MINT_V15=1). The keys go first, as a secret of the
+# services' own type tresor_unwrap_key (never listed, never material); then mssql_backup_key secrets that reference
+# it: one certificate, two, one the etl service may not use, and SQL Server 2019/2022's four (v1.5)
+[ -z "${TRESOR_SERVER_CMD:-}" ] && export TRESOR_CONFORMANCE_MINT=1 TRESOR_CONFORMANCE_MINT_V15=1
 if [ "${TRESOR_CONFORMANCE_MINT:-0}" = "1" ]; then
-	mint_ref="${TRESOR_CONFORMANCE_MINT_REF:-mint+unwrap://key/conformance_backup}"
+	keys_secret=conformance_backup_keys
+	mint_ref="${TRESOR_CONFORMANCE_MINT_REF:-mint+unwrap://key/$keys_secret}"
+	python3 -I - "$root/test/data/mint" <<-'EOF' >"$work/$keys_secret.json"
+		import glob, json, sys
+		pems = [open(f).read() for f in sorted(glob.glob(f"{sys.argv[1]}/*.key.pem") + glob.glob(f"{sys.argv[1]}/v15/*.key.pem"))]
+		print(json.dumps({"type": "tresor_unwrap_key", "provider": "config", "scope": [], "redact_keys": ["keys"],
+		                  "params": {"keys": {"type": "VARCHAR[]", "value": pems}}}))
+	EOF
+	curl -sf -o /dev/null -X PUT "http://127.0.0.1:$server_port/v1/secrets/$keys_secret" \
+		-H "Authorization: Bearer $etl_token" -H 'Content-Type: application/json' -H 'If-None-Match: *' \
+		--data-binary "@$work/$keys_secret.json" || {
+		echo "test_keycloak: seeding the key secret failed" >&2
+		exit 1
+	}
+	rm -f "$work/$keys_secret.json"
+	export TRESOR_CONFORMANCE_MINT_KEYS=$keys_secret
 	backup_key() { # $1: the secret, $2: the role granted use (or none), $3...: certificates of test/data/mint
 		local name="$1" role="$2"
 		shift 2
@@ -164,6 +180,10 @@ if [ "${TRESOR_CONFORMANCE_MINT:-0}" = "1" ]; then
 	backup_key conformance_backup_key etl sample_enc_cert
 	backup_key conformance_backup_pair etl sample_enc_cert sample_tde_cert
 	backup_key conformance_backup_nouse none sample_enc_cert
+	if [ "${TRESOR_CONFORMANCE_MINT_V15:-0}" = "1" ]; then
+		backup_key conformance_backup_v15 etl v15/2019__enc_cert v15/2019__tde_cert v15/2022__enc_cert v15/2022__tde_cert
+		export TRESOR_CONFORMANCE_MINT_V15_SECRET=conformance_backup_v15 TRESOR_CONFORMANCE_MINT_V15_DIR="$root/test/data/mint/v15"
+	fi
 	export TRESOR_CONFORMANCE_MINT_SECRET=conformance_backup_key TRESOR_CONFORMANCE_MINT_PAIR=conformance_backup_pair
 	export TRESOR_CONFORMANCE_MINT_NOUSE=conformance_backup_nouse
 	# the vectors (hex): the wrapped key as the backup stores it, the PLAINTEXTKEYBLOB it unwraps to, the thumbprint;
