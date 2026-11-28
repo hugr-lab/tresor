@@ -6,7 +6,7 @@ statement ok
 SET autoload_known_extensions = false;
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 statement error
 SET tresor_http_client = 'curl';

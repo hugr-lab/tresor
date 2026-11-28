@@ -11,7 +11,7 @@ statement ok
 SET autoload_known_extensions = false;
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor_embedder/tresor_embedder.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor_embedder/tresor_embedder.duckdb_extension';
 
 statement ok
 SET tresor_keychain = 'off';

@@ -3,7 +3,7 @@
 # group: [sql]
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 # the first statement touching secrets: duckdb loads its own storages now, then refuses the name -
 # before discovery (the host would not resolve) and before any login

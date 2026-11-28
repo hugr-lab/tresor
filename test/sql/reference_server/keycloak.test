@@ -8,7 +8,7 @@ require-env TRESOR_KC_HOST
 require-env TRESOR_KC_ISSUER
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 # alice: Keycloak realm role analysts -> role:analysts; only admins create (specs/009)
 statement ok

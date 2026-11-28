@@ -13,7 +13,7 @@ require-env TRESOR_CONFORMANCE_INSECURE
 require-env TRESOR_CONFORMANCE_ISSUER
 
 statement ok
-LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
 statement ok
 ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS corp
