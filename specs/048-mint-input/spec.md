@@ -81,7 +81,9 @@ thing the secret holds and the reader needs only one use of it per backup: unwra
 - **Other answers** on this route:
   - `401 unauthenticated`: as on every route, refresh and retry once.
   - `403 no_verb`: no `use`.
-  - `403 mint_refused`: a lasting refusal - what computes it refuses the service (a KMS's own permission).
+  - `403 mint_refused`: a lasting refusal - what computes it refuses the service (a KMS's own permission). The
+    Errors table's meaning widens to "a value generated or computed for the caller could not be made".
+  - `403 actor_not_allowed`: under delegation, as on every route.
   - `429 rate_limited` with `Retry-After`: the caller made too many. Defined for this route only.
   - `503 service_unavailable`: what computes it is unreachable now.
   - `500 service_error`: it will not work until an operator acts.
@@ -103,10 +105,13 @@ For a secret whose type holds SQL Server's backup certificates (`mssql_backup_ke
 - **Input**: the wrapped key as SQL Server stores it in the backup - CryptoAPI's little-endian byte order, the
   modulus's size (128-512 bytes). The service reverses the bytes before it decrypts.
 - **Decryption**: RSA-OAEP with SHA-256 for both the hash and MGF1, no label - by the private key of the certificate
-  whose SHA-1 thumbprint (of its DER, upper-case hex) is `context.thumbprint`; without one, the service may try the
-  secret's keys (OAEP's check tells the right one). Never PKCS#1 v1.5.
+  whose SHA-1 thumbprint (of its DER, hex, compared case-insensitively) is `context.thumbprint`. A client SHOULD send
+  it (the backup's header names it); without one a service MAY try the secret's keys (OAEP's check tells the right
+  one) or, when the secret lists more than one certificate, answer `invalid_input` - every bad input would otherwise
+  cost a decryption per key. Never PKCS#1 v1.5.
 - **Value**: the decrypted PLAINTEXTKEYBLOB as decrypted: a 12-byte header - `bType` 0x08, `bVersion` 0x02, a
-  reserved u16, `aiKeyAlg` u32 (0x660E AES-128, 0x660F AES-192, 0x6610 AES-256, 0x6603 3DES), `dwKeySize` u32 - then
+  reserved u16, `aiKeyAlg` u32 (0x660E AES-128, 0x660F AES-192, 0x6610 AES-256, 0x6603 3DES), `dwKeySize` u32 -
+  every integer little-endian - then
   the key (16, 24, 32 or 24 bytes); SQL Server pads it with zeros to 44 bytes. A service checks the header, the
   algorithm, that the size matches and that the bytes it covers are present, and answers `invalid_input` otherwise.
 - **The certificates** a secret lists are the only keys it unwraps with: a key (a KMS key's version) whose public key
@@ -126,12 +131,14 @@ command, never through a DuckDB).
   `thumbprints`, the scope).
 - A listed entry (`duckdb_secrets()`, `SecretManager::AllSecrets`) carries its descriptor's public params, so a
   consumer chooses among candidates without fetching material. The client drops from `public` any key it always
-  redacts (`AlwaysRedacted`: a misconfigured service cannot show a password to every lister). `corp.secrets()` gains
+  redacts (`AlwaysRedacted`: a misconfigured service cannot show a password to every lister), and all of `public` from
+  a descriptor whose `permissions` lack `use` (an administrator's view of a secret it manages: never chosen by a
+  consumer). `corp.secrets()` gains
   `public` (`MAP(VARCHAR, VARCHAR)`, the values' text).
 - `CREATE PERSISTENT SECRET … IN corp` sends params as DuckDB holds them, so an administrator writes `unwrap
-  'mint+unwrap://…'` beside the certificates (once the consumer's secret type accepts that param: mssql's side).
-  tresor refuses to send a param whose value is the marker (a secret read back and written again), before the
-  request.
+  'mint+unwrap://…'` beside the certificates (once the consumer's secret type accepts that param: mssql's side). A
+  secret read back and written again would carry the marker; the service refuses it (above) - the client does not
+  know at a write which params are an operation's.
 
 ### The consumer's side (duckdb-ext-common spec 020)
 
@@ -155,17 +162,25 @@ if (unwrap == secret_compute::MARKER) {
 - Routed by the storage the secret came from (`entry.storage_mode`), one provider per name; no exception crosses;
   kinds `DENIED`, `INVALID_INPUT`, `NOT_COMPUTED`, `UNAVAILABLE`,
   `FAILED`; callable concurrently from worker threads with the running statement's context. The layout is spec 020's.
-- **The consumer keeps the value for the statement that asked, no longer.** Reuse across statements is the
-  storage's, which tells callers apart (tresor's cache, below); a consumer cannot, so it never caches a value.
+- **Reuse by a consumer** is bounded by what it checks for each caller. Without a check, a value serves the
+  statement that asked, no longer: reuse across statements is the storage's, which tells callers apart (tresor's
+  cache, below). A consumer that checks, in every statement and in that statement's context, that the caller still
+  sees the secret - `AllSecrets` through the statement's transaction, the secret listed with the public params it was
+  chosen by - may reuse the value within the scope it checks (mssql, spec 087 D13: an opened backup, the owner's
+  decision of 2026-11-28). A revocation then reaches it with the list's refresh (30 s), and not while the service
+  is unreachable (the last list stays authoritative).
 - A consumer fails closed: a marked param with no contract (`Reach` null) or no provider is an error, never a fall
   back to something else.
 
 ### tresor's provider
 
-- **Provided with the storage.** tresor provides for a name just before it registers the storage with the secret
-  manager (the first ATTACH of the name, `StorageFor`), and registers nothing - the ATTACH fails - when the registry
-  refuses: a tresor storage exists under a name only with tresor's provision. It never withdraws: DuckDB keeps the
-  storage, so tresor keeps its provision.
+- **Provided with the storage.** tresor provides for a name once, just before it registers the storage with the
+  secret manager (the first ATTACH of the name, `StorageFor`, before its tie-break retries), remembers the
+  provisions it holds (its storage registry), and registers nothing - the ATTACH fails - when the registry refuses:
+  a tresor storage exists under a name only with tresor's provision. A provision whose storage then fails to register
+  stays tresor's, answering `NOT_COMPUTED`, and a later ATTACH of the name does not provide again. The one exception:
+  when `Reach` fails (another version of the contract), tresor registers its storages for lookups and computes
+  nothing - no provision of its exists. It never withdraws: DuckDB keeps the storage, so tresor keeps its provision.
 - **Several services at once.** Each attached tresor service is a storage of its own (`corp`, `lab`, ...), provided
   for by its name. A call goes to the storage the secret came from and so to that storage's service, with that
   service's login and caller; nothing crosses between them (each storage's views, caches and audit are its own). A
@@ -173,7 +188,9 @@ if (unwrap == secret_compute::MARKER) {
   serves that service from then on, its cache emptied (`ResetCaches`).
 - **The caller** is the running statement's, as for a lookup (`CallerFor`: the node, or a duckdb-acl session through
   its grant). `Compute` on a context with no query running is refused (`DENIED`): between statements the caller would
-  be the node, whose grants are not the session's.
+  be the node, whose grants are not the session's. On 2.0 that is `context.transaction.HasActiveTransaction() &&
+  context.transaction.GetActiveQuery() != MAXIMUM_QUERY_ID` (set at a query's start, reset at its end; a transaction
+  alone stays active between the statements of a `BEGIN`).
 - **Before a request**: the storage serves a service with `capabilities.mint` (else `NOT_COMPUTED`, "does not serve
   computed params"); the secret is listed for the caller and its material declares the param in `operations` (the
   material read as for a lookup, cached as material is), else `NOT_COMPUTED`.
@@ -182,10 +199,11 @@ if (unwrap == secret_compute::MARKER) {
   | Service | Kind |
   | --- | --- |
   | `200` | (the value) |
-  | `401` after the retry, a refused grant, `403 no_verb`, `404` (no longer visible) | `DENIED` |
+  | `401` after the retry, a refused grant, `403 no_verb`, `403 actor_not_allowed` | `DENIED` |
+  | `404` | the material read again: the param no longer an operation → `NOT_COMPUTED`; the secret gone → `DENIED` |
   | `422 invalid_input` | `INVALID_INPUT` (the service's one detail, with the secret and the param, never the input) |
   | `503`, `429 rate_limited`, unreachable | `UNAVAILABLE` |
-  | `403 mint_refused`, `500`, an answer that does not parse | `FAILED` |
+  | `403 mint_refused`, `500`, any other answer, one that does not parse | `FAILED` |
 
 - It holds no tresor lock across the HTTP call; the login's token renewal is shared under the session's own lock, as
   concurrent lookups share it today. N calls are N requests in parallel (the service's rate limit is per caller and
@@ -238,7 +256,7 @@ duckdb-acl need not move for hugr-node's header check. mssql-extension takes the
 
 - `test/sql/attach/mint.test` against the fake service (an operation that computes a known function of the input -
   the client carries bytes and does no crypto): the material's `operations` and the `computed` param; public params in
-  `duckdb_secrets()` and `corp.secrets()`, an always-redacted key dropped from them; a PUT of the marker refused;
+  `duckdb_secrets()` and `corp.secrets()`, an always-redacted key dropped from them, none without `use`;
   `corp.mint` with and without `allow_unredacted_secrets`, with a context; no `cache_ttl` - a request per mint, a
   revoked grant fails the next; a `cache_ttl` - one request per (input, context, version) within it, a new version or
   a write drops it; each answer of the table above; a service without the capability; acl sessions (the actor stub):
@@ -269,7 +287,8 @@ duckdb-acl need not move for hugr-node's header check. mssql-extension takes the
 - **A secret per certificate, KMS references pinned to a version**: works, but every rotation is a new secret; one
   secret per key, its versions matched to certificates by the service, is what the owner chose (2026-11-28).
 - **A consumer's own cache by `reusable_until`**: a consumer cannot tell callers apart (the node, acl sessions), so a
-  value kept across statements could reach another caller. The storage caches; the consumer does not.
+  value kept across statements without a per-caller check could reach another caller. The storage caches; a
+  consumer reuses only within a scope it checks per caller (above).
 - **The input as a query parameter of `GET /v1/secrets/{name}`**: a 512-byte query, cached by proxies, logged in paths.
 - **A route per param (`/mint/{param}`)**: the param is data, and names are not path-safe by rule.
 - **No public params - `GetSecretByName` for each candidate**: works (mssql's fallback), but fetches every candidate's
