@@ -376,7 +376,7 @@ string ReasonCode(const ServiceResponse &response) {
 		type = value && yyjson_is_str(value) ? yyjson_get_str(value) : "";
 	}
 	// the protocol's problem types a consumer may group by; anything else by its status (bounded, R7)
-	for (auto *known : {"no_verb", "not_found", "actor_not_allowed", "mint_refused"}) {
+	for (auto *known : {"no_verb", "not_found", "actor_not_allowed", "mint_refused", "invalid_input", "rate_limited"}) {
 		if (type == known) {
 			return type;
 		}
@@ -384,6 +384,8 @@ string ReasonCode(const ServiceResponse &response) {
 	switch (response.status) {
 	case 401:
 		return "unauthenticated";
+	case 429:
+		return "rate_limited";
 	case 403:
 		return "no_verb";
 	case 404:

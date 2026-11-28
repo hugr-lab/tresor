@@ -102,6 +102,15 @@ if(DEFINED ENV{TRESOR_TEST_HTTPFS} AND "$ENV{TRESOR_TEST_HTTPFS}" STREQUAL "1")
     )
 endif()
 
+# compute_consumer, for the tests only (specs/048): a consumer of duckdb-ext-common's secret_compute that knows
+# nothing of tresor, as mssql-extension. Same opt-in; never linked (loaded by build path - test/sql/attach/
+# mint_consumer.test), so its calls cross two images; never in a distribution build.
+if(DEFINED ENV{TRESOR_TEST_HTTPFS} AND "$ENV{TRESOR_TEST_HTTPFS}" STREQUAL "1")
+    duckdb_extension_load(compute_consumer
+        SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/test/extension/compute_consumer
+    )
+endif()
+
 # duckdb-acl itself, for the actor's end-to-end test only (specs/008, test/acl/actor.sql): built here, against
 # this tree's duckdb, so it loads into the test build exactly (acl's own distribution artifacts are built at
 # its branch's head, not at the pinned commit). TRESOR_TEST_ACL_DIR is a checkout of duckdb-acl at the commit

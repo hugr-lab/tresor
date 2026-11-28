@@ -53,7 +53,7 @@ curl -sf "$issuer/.well-known/openid-configuration" >/dev/null || {
 }
 (cd "$root/server" && GOWORK=off go build -o "$work/ref-server" ./cmd/ref-server)
 sed -e "s/127.0.0.1:18480/127.0.0.1:$kc_port/g" -e "s/127.0.0.1:18443/127.0.0.1:$server_port/g" \
-	"$root/server/testdata/keycloak/server.yaml" >"$work/server.yaml"
+	-e "s|@ROOT@|$root|g" "$root/server/testdata/keycloak/server.yaml" >"$work/server.yaml"
 TRESOR_EXCHANGE_SECRET=svc-secret "$work/ref-server" -config "$work/server.yaml" >"$work/server.log" 2>&1 &
 server_pid=$!
 python3 "$root/test/keycloak/echo.py" --port-file "$work/echo.port" &

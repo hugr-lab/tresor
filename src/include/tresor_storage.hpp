@@ -8,6 +8,8 @@
 #include "tresor_events.hpp"
 #include "tresor_session.hpp"
 
+#include "secret_compute.hpp"
+
 #include "duckdb/common/mutex.hpp"
 #include "duckdb/common/unordered_set.hpp"
 #include "duckdb/common/types/value.hpp"
@@ -32,6 +34,13 @@ struct Descriptor {
 	bool dynamic = false;
 	string updated_at;
 	string version;
+	//! specs/048: the descriptor's public params - key, type and the value's JSON text (parsed where a connection is)
+	struct PublicParam {
+		string key;
+		string type;
+		string json;
+	};
+	vector<PublicParam> public_params;
 
 	bool May(const string &verb) const {
 		return std::find(permissions.begin(), permissions.end(), verb) != permissions.end();
@@ -100,6 +109,15 @@ public:
 	//! Fresh material for a listed secret, bypassing the cache (the tresor provider: httpfs's REFRESH auto).
 	unique_ptr<const BaseSecret> RefreshMaterial(const string &name, optional_ptr<CatalogTransaction> transaction);
 
+	//! A computed param (specs/048): the service's mint of `request.param` of `request.secret` from the input, for the
+	//! caller of the statement running on `context`. False with `error` set (the contract's kinds); never throws, and
+	//! no message carries the input or a computed byte.
+	bool Compute(ClientContext &context, const secret_compute::ComputeRequest &request,
+	             secret_compute::ComputedValue &out, secret_compute::ComputeError &error) noexcept;
+	//! The descriptor's public params as DuckDB values (a type that does not parse is left out).
+	static vector<std::pair<string, Value>> PublicValues(const Descriptor &descriptor,
+	                                                     optional_ptr<ClientContext> context);
+
 	//! An audited operation of this storage's service, as `caller` (specs/011).
 	Audited Audit(const string &kind, const Caller &caller, optional_ptr<ClientContext> context);
 	weak_ptr<TresorAudit> AuditOf() const {
@@ -120,7 +138,16 @@ private:
 		int64_t refreshed_at = 0; // minted by a refresh (RefreshMaterial): parallel refreshes share it
 		int64_t valid_until = 0;
 		unique_ptr<const BaseSecret> secret;
-		bool typed = false; // its type was registered when fetched: already of the type's class (specs/032)
+		bool typed = false;        // its type was registered when fetched: already of the type's class (specs/032)
+		vector<string> operations; // specs/048: the params only a mint serves
+	};
+	//! A computed value the service let the caller reuse (specs/048: `cache_ttl`).
+	struct MintCached {
+		string secret;
+		string version;
+		int64_t valid_until = 0;
+		uint64_t order = 0;
+		unique_ptr<secret_compute::ComputedValue> value; // wiped when it goes
 	};
 	//! What one caller sees: the node, or one acl session (never shared between them).
 	struct View {
@@ -131,6 +158,8 @@ private:
 		bool listed = false; // a view never listed waits for its first list instead of matching nothing
 		unordered_map<string, Material> materials;
 		unordered_map<string, CachedVariable> variables; // specs/018: this caller's values, by name
+		unordered_map<string, MintCached> mints;         // specs/048: by (secret, version, param, input, context)
+		uint64_t mint_order = 0;
 	};
 
 	//! The view of a caller (created for a new acl session); null when the caller cannot be served.
@@ -142,8 +171,12 @@ private:
 	//! longer has it for this caller (404/403). No lock held across the network. Audited as `kind` (lookup,
 	//! refresh) when it calls the service; a cache hit is counted, not emitted.
 	unique_ptr<const BaseSecret> MaterialOf(const Caller &caller, View &view, const Descriptor &descriptor,
-	                                        optional_ptr<CatalogTransaction> transaction,
-	                                        const string &kind = "lookup");
+	                                        optional_ptr<CatalogTransaction> transaction, const string &kind = "lookup",
+	                                        optional_ptr<vector<string>> operations = nullptr,
+	                                        optional_ptr<int> failed_status = nullptr);
+	//! Compute's body: throws what it does not map itself.
+	bool ComputeFor(ClientContext &context, const secret_compute::ComputeRequest &request,
+	                secret_compute::ComputedValue &out, secret_compute::ComputeError &error);
 	SecretEntry EntryOf(unique_ptr<const BaseSecret> secret);
 	//! Is this the first refused lookup of the acl session here (the audit tells it once)?
 	bool FirstRefusal(const string &acl_session);
@@ -163,6 +196,19 @@ private:
 	//! Is `view` still the caller's here (not orphaned by ResetCaches, a grant's rejection, a DETACH)? With the
 	//! lock held.
 	bool Serves(const Caller &caller, const View &view) const;
+};
+
+//! tresor's provider of the secret_compute contract for one storage name (specs/048, duckdb-ext-common spec 020):
+//! provided before the storage is registered, bound to it once it is.
+class TresorComputeProvider : public secret_compute::SecretComputeProvider {
+public:
+	void Bind(TresorSecretStorage &storage);
+	bool Compute(ClientContext &context, const secret_compute::ComputeRequest &request,
+	             secret_compute::ComputedValue &out, secret_compute::ComputeError &error) noexcept override;
+
+private:
+	mutex lock;
+	optional_ptr<TresorSecretStorage> storage;
 };
 
 //! The tresor storage registered under `name` in this instance, if any (never registers one).

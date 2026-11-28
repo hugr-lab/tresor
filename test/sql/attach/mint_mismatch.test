@@ -1,0 +1,37 @@
+# name: test/sql/attach/mint_mismatch.test
+# description: secret_compute stamped as another build's (specs/048) - tresor serves lookups, nobody computes
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require-env TRESOR_TEST_HTTPFS
+
+require httpfs
+
+statement ok
+LOAD '__BUILD_DIRECTORY__/extension/compute_consumer/compute_consumer.duckdb_extension';
+
+statement ok
+SELECT compute_consumer_restamp();
+
+statement ok
+LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET etl_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+# the ATTACH works: its secrets are found as before
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint' AS corp (INSECURE_HTTP true);
+
+query I
+SELECT tresor_secret_param('bk', 'certificates');
+----
+VARCHAR[] [MIIC-ONE, MIIC-TWO]
+
+# the consumer fails closed: no contract, no value
+statement error
+SELECT compute_consumer('bk', 'abc'::BLOB, NULL, NULL);
+----
+no secret_compute contract

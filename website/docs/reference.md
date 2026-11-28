@@ -84,7 +84,7 @@ statement's text.
 | Function | Returns | |
 | --- | --- | --- |
 | `corp.whoami()` | `service`, `issuer`, `subject`, `roles`, `actor`, `expires_at`, `can_create`, `login`, `name` | Who is logged in. `login` is `browser`, `device`, `remembered`, `page`, `client_credentials`, `private_key_jwt`, `federated`, `managed_identity` or `token`. |
-| `corp.secrets()` | `name`, `type`, `provider`, `scope`, `comment`, `owner`, `permissions`, `dynamic`, `updated_at`, `version` | The secrets the caller may see, never their material. |
+| `corp.secrets()` | `name`, `type`, `provider`, `scope`, `comment`, `owner`, `permissions`, `dynamic`, `updated_at`, `version`, `public` | The secrets the caller may see, never their material. `public` holds the parameters the service shows with the descriptor ([computed parameters](#computed-parameters)), as text. |
 | `corp.grants(secret)` | `id`, `principal`, `verbs` | A secret's grants (administrators). |
 | `corp.grant_secret(secret, principal, ['use'])` | `id`, `principal`, `verbs` | Give `use` to a `role:` or `group:` principal. |
 | `corp.revoke_secret(secret, principal)` | `id`, `principal`, `verbs` | Take it away. |
@@ -94,12 +94,28 @@ statement's text.
 | `corp.set_variable(name, value [, comment := …, if_not_exists := …])` | `name`, `version` | Create or replace a variable (administrators). |
 | `corp.drop_variable(name [, if_exists := …])` | `name`, `dropped` | Delete it. |
 | `corp.variable_grants(name)`, `corp.grant_variable(name, principal, ['use'])`, `corp.revoke_variable(name, principal)`, `corp.annotate_variable(name, comment)` | as for secrets | The same for variables. |
+| `corp.mint(secret, param, input BLOB [, context MAP(VARCHAR, VARCHAR)])` | `BLOB` | A [computed parameter](#computed-parameters) for the caller: the service computes it from the input. Needs `allow_unredacted_secrets`. A diagnostic; an extension reaches it through the secret manager. |
 | `corp.act_for_sessions([exchange := …, exchange_scope := …, exchange_audience := …, session_grant_wait := …])` | `service`, `exchange`, `audience`, `scope`, `changed` | Start acting for duckdb-acl's sessions later than ATTACH, with the same checks. |
 
 The variable functions are refused for a service that does not advertise variables (`capabilities.variables`). Secrets are written with
 DuckDB's own statements: `CREATE [OR REPLACE] PERSISTENT SECRET … IN corp`, `DROP PERSISTENT SECRET … FROM
 corp`. Any DuckDB function that reads secrets (`duckdb_secrets()`, `which_secret(path, type)`) sees the
 service's, with `storage = 'corp'`.
+
+### Computed parameters
+
+Some values a secret stands for are never handed out: SQL Server's backup key is an RSA private key that stays in
+the service, and a reader needs only the unwrap of the content key a backup carries. The service lists such a
+parameter as an operation ([the protocol](./protocol.md#computed-parameters)); tresor puts it into the DuckDB secret
+as the marker `computed`, holding nothing, beside the rest of the material. The parameters the service shows with the
+descriptor (an `mssql_backup_key`'s `certificates` and `thumbprints`) are on the entries `duckdb_secrets()` lists, so
+an extension chooses among secrets without fetching any.
+
+An extension asks for the value through duckdb-ext-common's `secret_compute` contract, by the storage the secret came
+from - it works with DuckDB's secret manager and never names tresor. tresor computes it for the statement's caller
+(the node, or a duckdb-acl session's user) with a request to the service each time, unless the service lets it reuse
+a value (`cache_ttl`): then for that caller only, in memory. Several attached services each compute their own
+secrets'. In SQL, `corp.mint` makes the same call.
 
 ## The audit
 

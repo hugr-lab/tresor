@@ -110,6 +110,9 @@ void TresorCatalog::Initialize(bool load_builtin) {
 	CreateScalarFunctionInfo variable(VariableFunction(session, storage));
 	variable.internal = false;
 	CreateFunction(transaction, variable);
+	CreateScalarFunctionInfo mint(MintFunction(session, storage));
+	mint.internal = false;
+	CreateFunction(transaction, mint);
 	CreateTableFunctionInfo act(ActForSessionsFunction(*this));
 	act.internal = false;
 	CreateTableFunction(transaction, act);

@@ -1,0 +1,100 @@
+# name: test/sql/attach/mint_sessions.test
+# description: computed params for duckdb-acl's sessions (specs/048) - for the session's user, a reusable value never served to another caller
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require acl_stub
+
+statement ok
+LOAD '__BUILD_DIRECTORY__/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET etl_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+statement ok
+SELECT acl_stub_publisher('acl_stub (ACLC 2)');
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/actmint' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 5);
+
+# the service computes for the effective user (and counts its mints); it lets a value be reused for 60 s
+query I
+SELECT acl_stub_open('m1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm1';
+
+query I
+SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR LIKE 'S:alice:%:cba';
+----
+true
+
+statement ok
+SET VARIABLE alice_first = (SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR);
+
+# reused within the session
+query I
+SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR = getvariable('alice_first');
+----
+true
+
+# another user's session: its own mint
+query I
+SELECT acl_stub_open('m2', 'node-token-frank', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm2';
+
+query I
+SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR LIKE 'S:frank:%:cba';
+----
+true
+
+# the same user in another session: never the first session's value
+query I
+SELECT acl_stub_open('m3', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm3';
+
+query II
+SELECT v LIKE 'S:alice:%:cba', v <> getvariable('alice_first') FROM (SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR AS v);
+----
+true	true
+
+# the node itself: its own
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR LIKE 'S:client:etl:%:cba';
+----
+true
+
+# a session that ended: its values go with it - a new session of the same name gets a new one
+statement ok
+SELECT acl_stub_close('m1', 'client');
+
+query I
+SELECT acl_stub_open('m1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm1';
+
+query I
+SELECT corp.mint('sess_bk', 'unwrap', 'abc'::BLOB)::VARCHAR <> getvariable('alice_first');
+----
+true
+
+statement ok
+SET acl_stub_session = '';

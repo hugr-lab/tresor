@@ -49,6 +49,7 @@ unique_ptr<FunctionData> SecretsBind(ClientContext &context, TableFunctionBindIn
 	add("dynamic", LogicalType::BOOLEAN);
 	add("updated_at", LogicalType::TIMESTAMP_TZ);
 	add("version", LogicalType::VARCHAR);
+	add("public", LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR)); // specs/048
 	return make_uniq<SecretsBindData>(*info.storage);
 }
 
@@ -94,6 +95,13 @@ void SecretsScan(ClientContext &context, TableFunctionInput &data, DataChunk &ou
 		output.data[7].Append(Value::BOOLEAN(d.dynamic));
 		output.data[8].Append(TimestampOrNull(d.updated_at));
 		output.data[9].Append(Value(d.version));
+		vector<Value> keys, values;
+		for (auto &param : TresorSecretStorage::PublicValues(d, &context)) {
+			keys.emplace_back(param.first);
+			values.emplace_back(param.second.ToString());
+		}
+		output.data[10].Append(
+		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(keys), std::move(values)));
 		count++;
 	}
 }

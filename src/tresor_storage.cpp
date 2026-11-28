@@ -194,6 +194,45 @@ const vector<string> &AlwaysRedacted() {
 	return keys;
 }
 
+//! A descriptor's `public` (specs/048): kept as JSON text, typed later where a connection parses the type. None
+//! without `use` (an administrator's view: never chosen by a consumer), and never a key tresor always redacts (a
+//! misconfigured service would show a password to every lister).
+void ReadPublic(yyjson_val *item, Descriptor &d) {
+	auto shown = yyjson_obj_get(item, "public");
+	if (!shown || !yyjson_is_obj(shown) || !d.May("use")) {
+		return;
+	}
+	size_t idx, max;
+	yyjson_val *key, *value;
+	yyjson_obj_foreach(shown, idx, max, key, value) {
+		auto name = StringUtil::Lower(yyjson_get_str(key));
+		auto &always = AlwaysRedacted();
+		if (std::find(always.begin(), always.end(), name) != always.end()) {
+			continue;
+		}
+		Descriptor::PublicParam param;
+		param.key = name;
+		yyjson_val *typed = value;
+		if (yyjson_is_obj(value)) {
+			param.type = Str(value, "type");
+			typed = yyjson_obj_get(value, "value");
+			if (param.type.empty() || !typed) {
+				continue;
+			}
+		} else if (!yyjson_is_str(value)) {
+			continue; // neither a string nor {type, value}
+		}
+		size_t length = 0;
+		auto text = yyjson_val_write(typed, 0, &length);
+		if (!text) {
+			continue;
+		}
+		param.json = string(text, length);
+		free(text);
+		d.public_params.push_back(std::move(param));
+	}
+}
+
 //! httpfs's refresh recipe: never taken from a service secret (it would refresh through the reader's own
 //! provider and environment, and write back), never written to one (specs/006)
 bool IsRefreshKey(const string &key) {
@@ -232,6 +271,8 @@ struct StorageRegistry : public ObjectCacheEntry {
 	mutex lock;
 	unordered_map<string, optional_ptr<TresorSecretStorage>> storages;
 	int64_t next_offset = 40;
+	//! specs/048: tresor's provisions of secret_compute, by name - provided once, never withdrawn
+	unordered_map<string, shared_ptr<TresorComputeProvider>> provisions;
 };
 
 LogicalType ParseType(const string &type, optional_ptr<ClientContext> context) {
@@ -546,6 +587,7 @@ vector<Descriptor> FetchDescriptors(const Caller &caller) {
 		d.dynamic = dynamic && yyjson_is_true(dynamic);
 		d.updated_at = Str(item, "updated_at");
 		d.version = Str(item, "version");
+		ReadPublic(item, d);
 		if (d.provider.empty()) {
 			d.provider = "config";
 		}
@@ -832,7 +874,9 @@ vector<Descriptor> TresorSecretStorage::Refresh(const Caller &caller) {
 
 unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &caller, View &view, const Descriptor &d,
                                                              optional_ptr<CatalogTransaction> transaction,
-                                                             const string &kind) {
+                                                             const string &kind,
+                                                             optional_ptr<vector<string>> operations,
+                                                             optional_ptr<int> failed_status) {
 	auto now = NowSeconds();
 	optional_ptr<ClientContext> context = transaction ? transaction->context : nullptr;
 	unique_ptr<const BaseSecret> hit;
@@ -845,6 +889,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		if (cached != view.materials.end() && cached->second.version == d.version && cached->second.valid_until > now) {
 			hit = cached->second.secret->Clone();
 			typed = cached->second.typed;
+			if (operations) {
+				*operations = cached->second.operations;
+			}
 		}
 	}
 	if (hit && !typed) {
@@ -873,6 +920,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 	} catch (std::exception &ex) {
 		audited.Failed(ex);
 		throw;
+	}
+	if (failed_status) {
+		*failed_status = response.status; // what the service answered, for a caller that tells failures apart
 	}
 	if (response.status == 403 && ProblemType(response.body) == "mint_refused") {
 		// a token for the caller the IdP would not mint (specs/010): the lookup fails with the reason, rather
@@ -931,8 +981,37 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			                            name, d.name);
 		}
 	}
+	// specs/048: a param only the service's mint serves is the marker in the secret - not redacted, holding nothing
+	vector<string> declared;
+	auto listed_operations = yyjson_obj_get(root, "operations");
+	if (listed_operations && !yyjson_is_null(listed_operations)) {
+		if (!yyjson_is_arr(listed_operations)) {
+			throw InvalidInputException("tresor: the secret %s of %s came with operations that are not a list", d.name,
+			                            caller.session->Info().host);
+		}
+		auto capabilities = caller.session->Info().capabilities;
+		auto mint = capabilities.find("mint");
+		if (mint == capabilities.end() || !mint->second) {
+			throw InvalidInputException(
+			    "tresor: the secret %s of %s declares computed params, but the service does not "
+			    "serve them (capabilities.mint)",
+			    d.name, caller.session->Info().host);
+		}
+		for (auto &operation : StrList(listed_operations)) {
+			auto lowered = StringUtil::Lower(operation);
+			if (secret->secret_map.find(Identifier(lowered)) != secret->secret_map.end()) {
+				throw InvalidInputException("tresor: the secret %s of %s declares %s both a param and computed", d.name,
+				                            caller.session->Info().host, operation);
+			}
+			secret->secret_map[Identifier(lowered)] = Value(secret_compute::MARKER);
+			declared.push_back(lowered);
+		}
+	}
 	for (auto &redact : StrList(yyjson_obj_get(root, "redact_keys"))) {
-		secret->redact_keys.insert(Identifier(StringUtil::Lower(redact)));
+		auto lowered = StringUtil::Lower(redact);
+		if (std::find(declared.begin(), declared.end(), lowered) == declared.end()) {
+			secret->redact_keys.insert(Identifier(lowered));
+		}
 	}
 	for (auto &redact : AlwaysRedacted()) {
 		if (secret->secret_map.find(Identifier(redact)) != secret->secret_map.end()) {
@@ -945,6 +1024,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 	// a dynamic one until shortly before it expires (a dynamic secret without a readable expiry is never reused)
 	auto valid_until = ValidUntil(root, now, STATIC_MATERIAL_SECONDS, d.dynamic);
 	audited.Ok();
+	if (operations) {
+		*operations = declared;
+	}
 	lock_guard<mutex> guard(lock);
 	if (!Serves(caller, view)) {
 		return served; // detached or emptied meanwhile: served once, never cached
@@ -959,6 +1041,7 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		material.valid_until = valid_until;
 		material.secret = served->Clone();
 		material.typed = deserialize != nullptr;
+		material.operations = declared;
 		view.materials[d.name] = std::move(material);
 	}
 	return served;
@@ -1040,10 +1123,43 @@ vector<SecretEntry> TresorSecretStorage::AllSecrets(optional_ptr<CatalogTransact
 		return out;
 	}
 	// descriptors only: listing never fetches material
+	optional_ptr<ClientContext> context = transaction ? transaction->context : nullptr;
 	for (auto &d : list) {
 		if (Lookupable(d)) {
-			out.push_back(EntryOf(
-			    make_uniq<KeyValueSecret>(d.scope, Identifier(d.type), Identifier(ProviderOf(d)), Identifier(d.name))));
+			auto secret =
+			    make_uniq<KeyValueSecret>(d.scope, Identifier(d.type), Identifier(ProviderOf(d)), Identifier(d.name));
+			// specs/048: the public params a consumer chooses by, never material - as its type's own class, so a
+			// consumer reads them as it reads the secret it then fetches (specs/032)
+			auto shown = PublicValues(d, context);
+			if (shown.empty()) {
+				out.push_back(EntryOf(std::move(secret)));
+				continue;
+			}
+			for (auto &param : shown) {
+				secret->secret_map[Identifier(param.first)] = std::move(param.second);
+			}
+			auto deserialize = DeserializerOf(db, secret->GetType());
+			unique_ptr<const BaseSecret> listed;
+			try {
+				listed = AsType(deserialize, secret->Clone());
+			} catch (std::exception &) {
+				listed = std::move(secret); // listing never fails: the key-value secret, as without public params
+			}
+			out.push_back(EntryOf(std::move(listed)));
+		}
+	}
+	return out;
+}
+
+vector<std::pair<string, Value>> TresorSecretStorage::PublicValues(const Descriptor &d,
+                                                                   optional_ptr<ClientContext> context) {
+	vector<std::pair<string, Value>> out;
+	for (auto &param : d.public_params) {
+		try {
+			JsonDoc doc(param.json, YYJSON_READ_NUMBER_AS_RAW);
+			out.emplace_back(param.key, ProtocolValue(d.name, param.key, param.type, doc.Root(), context));
+		} catch (std::exception &) {
+			continue; // a type that does not parse here (no connection), or a value that is not one: not shown
 		}
 	}
 	return out;
@@ -1170,6 +1286,9 @@ void TresorSecretStorage::Invalidate(const string &name) {
 		view.listed_at = 0;
 		view.failed_at = 0;
 		view.materials.erase(name);
+		for (auto it = view.mints.begin(); it != view.mints.end();) {
+			it = it->second.secret == name ? view.mints.erase(it) : std::next(it);
+		}
 	};
 	if (node) {
 		stale(*node);
@@ -1375,6 +1494,24 @@ TresorSecretStorage &StorageFor(ClientContext &context, const string &name) {
 	if (existing != registry->storages.end()) {
 		return *existing->second;
 	}
+	// specs/048: a computed param of this storage's secrets is reached through secret_compute (duckdb-ext-common
+	// spec 020) - provided for the name before the storage is registered, so a tresor storage exists under a name
+	// only with tresor's provision. Another provider of the name: nothing is registered. Another version of the
+	// contract: the storage serves lookups, and computes nothing through it
+	auto provision = registry->provisions.find(key);
+	if (provision == registry->provisions.end()) {
+		string why;
+		auto compute = secret_compute::SecretCompute::Reach(ObjectCache::GetObjectCache(context), why);
+		if (compute) {
+			auto provider = make_shared_ptr<TresorComputeProvider>();
+			if (!compute->Provide(name, provider)) {
+				throw InvalidInputException("tresor: cannot attach as \"%s\": another extension computes secret "
+				                            "params for a storage of that name",
+				                            name);
+			}
+			provision = registry->provisions.emplace(key, std::move(provider)).first;
+		}
+	}
 	// the offset must be unique among the instance's storages (duckdb's tie-break rule) and stay below 100,
 	// where it would start to outweigh one character of scope: skip the taken ones
 	while (registry->next_offset < 100) {
@@ -1390,6 +1527,9 @@ TresorSecretStorage &StorageFor(ClientContext &context, const string &name) {
 			throw InvalidInputException("tresor: cannot attach as \"%s\": %s", name, ErrorData(ex).RawMessage());
 		}
 		registry->storages[key] = &ref;
+		if (provision != registry->provisions.end()) {
+			provision->second->Bind(ref);
+		}
 		return ref;
 	}
 	throw InvalidInputException("tresor: too many distinct names attached in this process - reuse a name");

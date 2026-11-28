@@ -82,6 +82,8 @@ vector<TableFunction> ManagementFunctions(shared_ptr<TresorSession> session, Tre
 void RequireVariables(const TresorSession &session, const string &catalog);
 //! variable(name[, fallback]) - a scalar.
 ScalarFunctionSet VariableFunction(shared_ptr<TresorSession> session, TresorSecretStorage &storage);
+//! corp.mint(secret, param, input [, context]) (specs/048): a computed param in SQL - a diagnostic.
+ScalarFunctionSet MintFunction(shared_ptr<TresorSession> session, TresorSecretStorage &storage);
 //! variables(), set_variable, drop_variable.
 vector<TableFunction> VariableTableFunctions(shared_ptr<TresorSession> session, TresorSecretStorage &storage);
 //! act_for_sessions (tresor_act.cpp, specs/015).

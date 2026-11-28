@@ -53,6 +53,7 @@ set(TRESOR_SOURCES
     ${TRESOR_ROOT}/src/tresor_pending.cpp
     ${TRESOR_ROOT}/src/tresor_act.cpp
     ${TRESOR_ROOT}/src/tresor_variables.cpp
+    ${TRESOR_ROOT}/src/tresor_mint.cpp
     ${DUCKDB_EXT_COMMON_OIDC_SOURCES}
     ${DUCKDB_EXT_COMMON_KEYCHAIN_SOURCES})
 

@@ -60,6 +60,7 @@ curl -sf "$issuer/.well-known/openid-configuration" >/dev/null || {
 
 # the test config, on the ports of this run
 sed -e "s/127.0.0.1:18480/127.0.0.1:$kc_port/g" -e "s/127.0.0.1:18443/127.0.0.1:$server_port/g" \
+	-e "s|@ROOT@|$root|g" \
 	"${TRESOR_SERVER_CONFIG:-$root/server/testdata/keycloak/server.yaml}" >"$work/server.yaml"
 # the service's exchange client secret (specs/010): from the environment, as the config names it
 if [ -n "${TRESOR_SERVER_CMD:-}" ]; then
@@ -129,6 +130,57 @@ for role in nodes analysts; do
 		exit 1
 	}
 done
+# computed parameters (specs/048): the reference server serves them (another service under test says so itself, with
+# TRESOR_CONFORMANCE_MINT=1 and TRESOR_CONFORMANCE_MINT_REF, what computes unwrap in it with both certificates' keys
+# of test/data/mint). Three mssql_backup_key secrets: one certificate, two, and one the etl service may not use
+[ -z "${TRESOR_SERVER_CMD:-}" ] && export TRESOR_CONFORMANCE_MINT=1
+if [ "${TRESOR_CONFORMANCE_MINT:-0}" = "1" ]; then
+	mint_ref="${TRESOR_CONFORMANCE_MINT_REF:-mint+unwrap://key/conformance_backup}"
+	backup_key() { # $1: the secret, $2: the role granted use (or none), $3...: certificates of test/data/mint
+		local name="$1" role="$2"
+		shift 2
+		python3 -I - "$root/test/data/mint" "$mint_ref" "$@" <<-'EOF' >"$work/$name.json"
+			import base64, hashlib, json, sys
+			data, ref, certs = sys.argv[1], sys.argv[2], sys.argv[3:]
+			ders = [open(f"{data}/{c}.cer", "rb").read() for c in certs]
+			print(json.dumps({"type": "mssql_backup_key", "provider": "config", "scope": [], "redact_keys": [], "params": {
+			    "certificates": {"type": "VARCHAR[]", "value": [base64.b64encode(d).decode() for d in ders]},
+			    "thumbprints": {"type": "VARCHAR[]", "value": [hashlib.sha1(d).hexdigest().upper() for d in ders]},
+			    "unwrap": ref}}))
+		EOF
+		curl -sf -o /dev/null -X PUT "http://127.0.0.1:$server_port/v1/secrets/$name" \
+			-H "Authorization: Bearer $etl_token" -H 'Content-Type: application/json' -H 'If-None-Match: *' \
+			--data-binary "@$work/$name.json" || {
+			echo "test_keycloak: seeding $name failed" >&2
+			exit 1
+		}
+		[ "$role" = none ] || curl -sf -o /dev/null -X PUT "http://127.0.0.1:$server_port/v1/secrets/$name/grants/$role" \
+			-H "Authorization: Bearer $etl_token" -H 'Content-Type: application/json' \
+			-d '{"principal":"role:'"$role"'","verbs":["use"]}' || {
+			echo "test_keycloak: granting $name failed" >&2
+			exit 1
+		}
+	}
+	backup_key conformance_backup_key etl sample_enc_cert
+	backup_key conformance_backup_pair etl sample_enc_cert sample_tde_cert
+	backup_key conformance_backup_nouse none sample_enc_cert
+	export TRESOR_CONFORMANCE_MINT_SECRET=conformance_backup_key TRESOR_CONFORMANCE_MINT_PAIR=conformance_backup_pair
+	export TRESOR_CONFORMANCE_MINT_NOUSE=conformance_backup_nouse
+	# the vectors (hex): the wrapped key as the backup stores it, the PLAINTEXTKEYBLOB it unwraps to, the thumbprint;
+	# the first the sample backup's key (sample_enc_cert), the second a TDE database's DEK (sample_tde_cert)
+	vector() { # $1: the vector's name, $2: thumbprint | wrapped_hex_as_in_backup | plaintextkeyblob_hex
+		python3 -I -c 'import json, sys; print(next(v[sys.argv[3]] for v in json.load(open(sys.argv[1])) if v["name"] == sys.argv[2]))' \
+			"$root/test/data/mint/vectors.json" "$1" "$2"
+	}
+	TRESOR_CONFORMANCE_MINT_THUMBPRINT="$(vector enc_sample__backup_key__20 thumbprint)"
+	TRESOR_CONFORMANCE_MINT_INPUT="$(vector enc_sample__backup_key__20 wrapped_hex_as_in_backup)"
+	TRESOR_CONFORMANCE_MINT_VALUE="$(vector enc_sample__backup_key__20 plaintextkeyblob_hex)"
+	TRESOR_CONFORMANCE_MINT_THUMBPRINT2="$(vector tde_sample__tde_dek__11460 thumbprint)"
+	TRESOR_CONFORMANCE_MINT_INPUT2="$(vector tde_sample__tde_dek__11460 wrapped_hex_as_in_backup)"
+	TRESOR_CONFORMANCE_MINT_VALUE2="$(vector tde_sample__tde_dek__11460 plaintextkeyblob_hex)"
+	export TRESOR_CONFORMANCE_MINT_THUMBPRINT TRESOR_CONFORMANCE_MINT_INPUT TRESOR_CONFORMANCE_MINT_VALUE
+	export TRESOR_CONFORMANCE_MINT_THUMBPRINT2 TRESOR_CONFORMANCE_MINT_INPUT2 TRESOR_CONFORMANCE_MINT_VALUE2
+fi
 export TRESOR_CONFORMANCE_SECRET=conformance_lake TRESOR_CONFORMANCE_SECRET_TYPE=s3
 export TRESOR_CONFORMANCE_SECRET_PATH=s3://conformance-lake/x.parquet
 export TRESOR_CONFORMANCE_SECRET_KEY=key_id TRESOR_CONFORMANCE_SECRET_VALUE=AKIA-CONFORMANCE

@@ -72,6 +72,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/secrets/{name}", s.authed(s.putSecret))
 	mux.HandleFunc("DELETE /v1/secrets/{name}", s.authed(s.deleteSecret))
 	mux.HandleFunc("PATCH /v1/secrets/{name}", s.authed(s.patchSecret))
+	// specs/048: a computed parameter, from the caller's input (unwrap.go)
+	mux.HandleFunc("POST /v1/secrets/{name}/mint", s.authed(s.mintSecret))
 	mux.HandleFunc("GET /v1/secrets/{name}/grants", s.authed(s.listGrants))
 	mux.HandleFunc("PUT /v1/secrets/{name}/grants/{id}", s.authed(s.putGrant))
 	mux.HandleFunc("DELETE /v1/secrets/{name}/grants/{id}", s.authed(s.deleteGrant))
@@ -359,7 +361,7 @@ func (s *Server) describe(r *http.Request, sec *store.Secret, verbs []string) ma
 	if _, kind := s.of(r); kind == "variable" {
 		return variableDescriptor(sec, verbs)
 	}
-	return descriptor(sec, verbs)
+	return s.secretDescriptor(sec, verbs)
 }
 
 // visible fetches a secret (or a variable) the caller holds any verb on (under a grant: the actor's use, an
@@ -407,6 +409,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"issuers":  issuers,
 		"capabilities": map[string]bool{
 			"write": true, "annotate": true, "dynamic": true, "delegation": true, "variables": true,
+			"mint": len(s.cfg.Unwrap) > 0, // computed parameters (specs/048): with a key to compute them by
 		},
 	})
 }
@@ -487,7 +490,7 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if verbs := s.verbs(c, sec); len(verbs) > 0 {
-			out = append(out, descriptor(sec, verbs))
+			out = append(out, s.secretDescriptor(sec, verbs))
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -503,7 +506,7 @@ func (s *Server) getSecret(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, c, "use")
 		return
 	}
-	body := descriptor(sec, verbs)
+	body := s.secretDescriptor(sec, verbs)
 	// generated parameters (specs/010, 029): made for the effective caller - the caller's own, or under a
 	// grant the grant's user's
 	params, redact, expires, refusal := s.material(r, c, sec)
@@ -513,6 +516,9 @@ func (s *Server) getSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	body["params"] = params
 	body["redact_keys"] = redact
+	if ops := operationNames(sec.Params); len(ops) > 0 {
+		body["operations"] = ops // computed parameters (specs/048): served by the mint only
+	}
 	body["expires_at"] = nil
 	if !expires.IsZero() {
 		body["expires_at"] = expires.UTC().Format(time.RFC3339)
@@ -615,6 +621,17 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	// generated parameters (specs/029): well formed; only administrators write any secret at all
 	if err := s.validGenerators(body.Type, body.Provider, body.Params); err != nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
+		return
+	}
+	// operations (specs/048): each a configured key's, the secret's certificates its; never the marker stored back.
+	// The stored secret is read for its operations only, and only one the caller sees (a refusal must not tell an
+	// invisible secret's params); a replace that races another write is checked against what was read
+	current, err := s.store.Get(name)
+	if err != nil || len(s.verbs(c, current)) == 0 {
+		current = nil
+	}
+	if err := s.validOperations(current, body.Type, body.Params); err != nil {
 		problem(w, http.StatusUnprocessableEntity, "invalid_secret", err.Error())
 		return
 	}
