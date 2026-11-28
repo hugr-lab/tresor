@@ -69,7 +69,7 @@ requests unless `allowed_directories` / `allowed_paths` name their URL ([Securit
 
 | Function | Returns | |
 | --- | --- | --- |
-| `tresor_version()` | `VARCHAR` | tresor's version (`v0.1.0`). |
+| `tresor_version()` | `VARCHAR` | tresor's version (`v0.2.0`). |
 | `tresor_login(service [, login := …, issuer := …, insecure_http := …, remember := …, prompt := …])` | `service`, `issuer`, `client_id`, `flow`, `status`, `url`, `user_code`, `expires_at` | A person's login, answered at once and completed in the background ([From DuckDB UI, Python and IDEs](./clients.md)). `prompt` is `login`, `select_account`, `consent` or `none`. |
 | `tresor_logoff([catalog] [, service := …, issuer := …, client_id := …, detach := …])` | `service`, `issuer`, `client_id`, `removed`, `revoked`, `detached` | Forget a login: every login attached here, the one of a catalog, or one named by service, issuer and client id (all three). Also forgets an application's tokens (`tresor_web_token`). `detach := false` keeps the catalogs, waiting for the next login. |
 | `tresor_web_login(service, refresh_token [, issuer := …, insecure_http := …])` | `service`, `issuer`, `client_id` | A login made elsewhere (a web page), handed over by its refresh token, in memory only ([In a web application](./web.md)). |
@@ -125,9 +125,9 @@ With `tresor_audit_level` other than `off` and DuckDB's logging on for the `tres
 
 | Column | |
 | --- | --- |
-| `kind` | `login`, `logout`, `lookup`, `refresh`, `write`, `drop`, `annotate`, `grant`, `revoke`, `session_grant` |
+| `kind` | `login`, `logout`, `lookup`, `refresh`, `write`, `drop`, `annotate`, `grant`, `revoke`, `session_grant`, `mint` |
 | `outcome` | `ok`, `none` (an `IF [NOT] EXISTS` that changed nothing), `denied`, `error` |
-| `reason_code` | on `denied` / `error`: `no_verb`, `not_found`, `actor_not_allowed`, `mint_refused`, `unauthenticated`, `service_unavailable`, `transport`, `invalid`, `no_grant`, `other` |
+| `reason_code` | on `denied` / `error`: `no_verb`, `not_found`, `actor_not_allowed`, `mint_refused`, `invalid_input`, `rate_limited`, `unauthenticated`, `service_unavailable`, `transport`, `invalid`, `no_grant`, `other` |
 | `reason` | tresor's own words, bounded: never an exception's or the service's text |
 | `service`, `host` | the catalog (`corp`) and the service it names |
 | `login` | the login's flow |

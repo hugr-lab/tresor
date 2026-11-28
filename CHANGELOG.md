@@ -7,8 +7,29 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
+A secrets service computes values for the caller (specs/048), workloads log in with SPIFFE (specs/046), and a token
+can come from a file the platform rotates (specs/047). The protocol is still version 1: what 0.2.0 adds is advertised
+in discovery, and a client or service may ignore it.
+
 ### Added
 
+- **Computed parameters** (specs/048): the service computes a parameter's value from the caller's bytes, and the
+  material never leaves it. The first operation is `unwrap`, an RSA-OAEP unwrap of a SQL Server backup's key by the
+  certificate's private key the service holds.
+  - **The protocol** (additions to version 1): `capabilities.mint`, a material's `operations`, a descriptor's
+    `public` params (with `use` only), `POST /v1/secrets/{name}/mint`, and the errors `422 invalid_input` and
+    `429 rate_limited`, all advertised by `capabilities.mint`.
+  - **The client**: a param the service computes is held in DuckDB as the marker `computed`. Another extension asks
+    the secret's storage for its value through duckdb-ext-common's neutral contract `contracts/secret_compute.hpp`
+    (v0.17.0, its spec 020), with no dependency on tresor. It is built for mssql-extension's encrypted backups (its
+    spec 087, not released yet), checked end to end through the reference server. The answer is cached for the service's `cache_ttl` and audited as `mint`.
+  - **SQL**: `corp.mint(secret, param, input [, context])` and a `public` column in `corp.secrets()`. Public params are
+    also shown in `duckdb_secrets()`, without any material being fetched.
+  - **The audit**: the kind `mint` and the reason codes `invalid_input` and `rate_limited`.
+  - **The reference server**: `mint+unwrap://key/<name>` with `unwrap_keys` in its config (PEM files), and
+    `public_params` per secret type (built in for `mssql_backup_key`).
 - **windows_arm64**: built and tested by the distribution workflow, and opted into in the community descriptor.
 - **A SPIFFE workload's login** (specs/046): `ASSERTION_SOURCE 'spiffe'` with `ASSERTION_FILE` (the JWT-SVID
   spiffe-helper writes) and `SPIFFE_ID`. The SVID is checked before it is sent - its `sub`, its `aud` (the issuer,
@@ -21,6 +42,11 @@ All notable changes to tresor are documented here. The format follows
   it expires and after a 401 - so a token the platform rotates is picked up. A JWT is sent only for the service's
   audience, from an issuer it lists, unexpired; with **`SPIFFE_ID`** the file holds a JWT-SVID, checked as specs/046
   checks one: the workload's login to a service that trusts SPIRE itself (tresor-server's spec 038, "path B").
+
+### Changed
+
+- **duckdb-ext-common v0.17.0** (from v0.15.0). Its v0.16.0 changed `oidc/include/oidc_core.hpp`: a build with tresor
+  and duckdb-acl in one image (hugr-node) needs duckdb-acl on v0.16.0 or later (acl #293).
 
 ### Fixed
 
@@ -137,6 +163,7 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hugr-lab/tresor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hugr-lab/tresor/releases/tag/v0.1.0

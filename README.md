@@ -77,7 +77,11 @@ container on Azure, Kubernetes, AWS or GCP, with your database, your KMS and you
 - ⏱️ **Short-lived by design:** a credential can be generated for each user on each read, and cached only until it
   expires.
 - 🤖 **Pipelines without passwords:** jobs log in with GitHub Actions OIDC, Kubernetes service accounts, Azure managed
-  identities or a private key. dbt-duckdb works through its profile.
+  identities, a SPIFFE workload's JWT-SVID, a private key or a token file the platform rotates. dbt-duckdb works
+  through its profile.
+- 🧮 **Keys that never leave the service:** a value the service computes for the caller - such as an encrypted SQL
+  Server backup's key, unwrapped by the certificate's private key the service holds - reaches another extension
+  through a neutral contract; the private key never reaches the laptop.
 - 🌐 **Wherever DuckDB runs:** the CLI, DuckDB UI, Jupyter, DBeaver, and your own Python, Go, Rust or Java
   application. An app that already signed its user in hands tresor that same token (`tresor_web_token`), so there is
   no second login. That includes DuckDB-wasm in the browser, once `@duckdb/duckdb-wasm` ships on DuckDB 2.0.
