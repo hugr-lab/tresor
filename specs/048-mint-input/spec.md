@@ -82,7 +82,7 @@ thing the secret holds and the reader needs only one use of it per backup: unwra
 ### The secret, as DuckDB holds it
 
 - A material's operation is put into the DuckDB secret as a param of that name whose value is the VARCHAR
-  `computed` (`SecretCompute::MARKER`) - not redacted, holding nothing: it tells a consumer that the value is computed
+  `computed` (`secret_compute::MARKER`) - not redacted, holding nothing: it tells a consumer that the value is computed
   by the secret's storage, and under which param to ask. The rest of the material is as before (`certificate`,
   `thumbprint`, the scope).
 - A listed entry (`duckdb_secrets()`, `SecretManager::AllSecrets`) carries its descriptor's public params, so a
@@ -98,13 +98,14 @@ DuckDB's secret manager finds a secret and hands out its params; it has no call 
 change DuckDB. The contract adds exactly that, beside the secret manager and in its terms - a storage, a secret, a
 param - with nothing of tresor in it, so a consumer is the same whichever storage holds the secret. Charter R1-R5:
 header-only, reached by name, stamped (magic `SCMP`, version 1), per DatabaseInstance in the ObjectCache. Owned by
-duckdb-ext-common itself, not by a producer (any storage may provide it, any extension consume it): its own spec there.
+duckdb-ext-common itself, not by a producer (any storage may provide it, any extension consume it): its spec 020
+(hugr-lab/duckdb-ext-common#24) lays the header out.
 
 ```cpp
 // the consumer (mssql): the secret as the secret manager gave it - a lookup's match, or GetSecretByName's entry
 auto &entry = *match.secret_entry;
 // its params read as the consumer reads its secret today (its own class, or a key-value secret)
-if (unwrap_param == SecretCompute::MARKER) {
+if (unwrap_param == secret_compute::MARKER) {
 	string why;
 	auto compute = SecretCompute::Reach(db.GetObjectCache(), why); // null: another version of the contract
 	ComputedValue out;                                             // wiped when it goes
