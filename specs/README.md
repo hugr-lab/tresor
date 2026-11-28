@@ -65,3 +65,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [045](045-architecture-0.1/spec.md) | the architecture as of 0.1 - what tresor is after specs 002-044 | accepted |
 | [046](046-spiffe-node-identity/spec.md) | a node proves itself with SPIFFE - a JWT-SVID as its federated assertion (a spike) | implemented |
 | [047](047-token-file/spec.md) | TOKEN_FILE - the service's bearer token from a file a platform rotates (SPIFFE path B) | implemented |
+| [048](048-mint-input/spec.md) | a computed parameter - a value the service computes from the caller's bytes (a backup key's unwrap), behind a storage-neutral contract; public params in descriptors | draft |
