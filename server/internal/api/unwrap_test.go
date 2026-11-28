@@ -1045,11 +1045,18 @@ func TestUnwrapParamName(t *testing.T) {
 		r.problemType(t) != "invalid_input" {
 		t.Fatalf("an input not a string: %d %s", r.status, r.body)
 	}
-	// the request's operation must be the one the param's value names: missing, another, or another case is 404
+	// a body without its operation is incomplete: the one invalid_input, as one without its param
 	good := mintBody(mustHex(t, enc.Wrapped), enc.Thumbprint)
 	for name, body := range map[string]string{
-		"no operation":      strings.Replace(good, `"operation":"unwrap",`, "", 1),
-		"an empty one":      strings.Replace(good, `"operation":"unwrap"`, `"operation":""`, 1),
+		"no operation": strings.Replace(good, `"operation":"unwrap",`, "", 1),
+		"an empty one": strings.Replace(good, `"operation":"unwrap"`, `"operation":""`, 1),
+	} {
+		if r := f.do("POST", "/v1/secrets/bk/mint", f.alice, body); r.status != 422 || r.problemType(t) != "invalid_input" {
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+		}
+	}
+	// the request's operation must be the one the param's value names: another, or another case, is 404
+	for name, body := range map[string]string{
 		"another operation": strings.Replace(good, `"operation":"unwrap"`, `"operation":"sign"`, 1),
 		"another case":      strings.Replace(good, `"operation":"unwrap"`, `"operation":"UNWRAP"`, 1),
 		"a plain param":     strings.Replace(good, `"param":"private_key"`, `"param":"unwrap"`, 1),

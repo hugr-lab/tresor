@@ -291,8 +291,8 @@ as any secret they create.
 - **The mint** is `{"param": "private_key", "operation": "unwrap", "input": …, "context": …}`. It
   needs `use` (under a delegation grant the server's own), as a material read: `404` for a secret the
   caller cannot see, and for a `param` (compared in any case) whose value is not the reference
-  `mint+<operation>://…` to the request's `operation` - a missing, empty or other operation, or a
-  parameter that is not computed; `403 no_verb` (`actor_not_allowed` under a grant) without `use`. The
+  `mint+<operation>://…` to the request's `operation` - another operation, or a parameter that is
+  not computed (a body without its `param` or `operation` is `422 invalid_input`); `403 no_verb` (`actor_not_allowed` under a grant) without `use`. The
   caller needs nothing on the key secret: the service reads it itself.
 - **`unwrap`**: the input (at most 64 KiB of any operation's; 128 to 512 bytes, the key's modulus)
   is reversed from CryptoAPI's little-endian order and decrypted with RSA-OAEP, SHA-256 for both the

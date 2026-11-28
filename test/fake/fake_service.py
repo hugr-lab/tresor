@@ -997,6 +997,9 @@ class Handler(BaseHTTPRequestHandler):
             self.problem(403, "no_verb", "the caller's roles do not hold use")
             return
         param, operation = request.get("param") or "", request.get("operation") or ""
+        if not param or not operation:  # an incomplete body: the one invalid_input (specs/050)
+            self.problem(422, "invalid_input", "the input does not compute")
+            return
         # the param's value names the operation that computes it (specs/050); the request must name the same
         if operation != "unwrap" or not str(sec["params"].get(param, "")).startswith("mint+%s://" % operation):
             self.problem(404, "not_found", "no such operation")

@@ -515,8 +515,8 @@ func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
 		return
 	}
-	if req.Param == "" {
-		audit.outcome, audit.reason = "invalid_input", "the body names no param"
+	if req.Param == "" || req.Operation == "" {
+		audit.outcome, audit.reason = "invalid_input", "the body names no param or no operation"
 		problem(w, http.StatusUnprocessableEntity, "invalid_input", invalidInput)
 		return
 	}

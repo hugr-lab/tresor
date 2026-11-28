@@ -197,8 +197,9 @@ DuckDB's lookup does, fetches each and checks its material. A caller allowed to 
 
 **A service's own types.** A service MAY keep secrets of types of its own, that serve the service
 itself and never a client: tresor-server's `tresor_service_login`, and `tresor_unwrap_key`
-([`unwrap`](#unwrap)). Such a secret is never listed, a read of its material is `404` as for a
-missing one, and a grant on it is refused (`422 invalid_secret`). A replace never changes a secret's
+([`unwrap`](#unwrap)). Such a secret is never listed, and a read of its material is `404` as for a
+missing one. Its grants are the type's: a `tresor_unwrap_key` refuses any (`422 invalid_secret`), and
+a `tresor_service_login`'s `use` lets a caller use the login through `mint+login://`. A replace never changes a secret's
 type into or out of such a type (`422 invalid_secret`). An administrator writes, replaces,
 annotates and drops it as any other.
 
@@ -287,8 +288,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
   grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
-  cannot see is `404`, as every read; an `operation` missing, or one the param does not name
-  (operations compare in lower case), and a `param` whose value in the secret is not the reference
+  cannot see is `404`, as every read; an `operation` the param does not name (operations compare in
+  lower case), and a `param` whose value in the secret is not the reference
   `mint+<operation>://…` to the request's `operation` is `404 not_found` too (a client never sends
   one: it reads the material, and sends the operation the value names).
 - **One failure for the computation.** An input or context the operation cannot compute is
@@ -297,7 +298,7 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   PLAINTEXTKEYBLOB). The status and the detail MUST NOT tell the causes apart nor say at which step
   it failed, and a computed byte is never echoed. A service SHOULD NOT let the time of the answer
   tell them apart either (a key management service's own latency is outside its control). A body
-  that is not such an object (no `param`, an `input` that is not a string) is `422 invalid_input`
+  that is not such an object (no `param` or `operation`, an `input` that is not a string) is `422 invalid_input`
   too.
 - **Not cached, unless the service says so.** A client computes each use with a request, so a
   revoked grant fails the next mint. `cache_ttl` (seconds) lets a client reuse the value for the
