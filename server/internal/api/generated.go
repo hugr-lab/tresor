@@ -112,7 +112,7 @@ func generatorsOf(typ, provider string, params map[string]json.RawMessage) (map[
 	sort.Strings(keys) // the same error for the same secret
 	for _, key := range keys {
 		str, ok := stringParam(params[key])
-		if _, operation := operationRef(params[key]); !ok || operation { // an operation is no generator (unwrap.go)
+		if _, operation := operationRef(key, params[key]); !ok || operation { // an operation is no generator (unwrap.go)
 			continue
 		}
 		gen, _, err := parseValue(str)
@@ -163,8 +163,9 @@ func (s *Server) validGenerators(typ, provider string, params map[string]json.Ra
 // (zero: none named).
 func (s *Server) material(r *http.Request, c *auth.Caller, sec *store.Secret) (map[string]json.RawMessage,
 	[]string, time.Time, *mintProblem) {
-	ops := operationsOf(sec.Params) // served by the mint only (specs/048): never in params nor in redact_keys
-	redact := slices.DeleteFunc(slices.Clone(sec.RedactKeys), func(k string) bool { _, op := ops[k]; return op })
+	// an operation's reference (mint+unwrap://…, specs/048, 050) is served as stored: the mint computes it
+	ops := operationsOf(sec.Params)
+	redact := slices.Clone(sec.RedactKeys)
 	if redact == nil {
 		redact = []string{}
 	}
@@ -177,6 +178,7 @@ func (s *Server) material(r *http.Request, c *auth.Caller, sec *store.Secret) (m
 	out := make(map[string]json.RawMessage, len(sec.Params)+1)
 	for key, raw := range sec.Params {
 		if _, op := ops[key]; op {
+			out[key] = raw
 			continue
 		}
 		if str, ok := stringParam(raw); ok && strings.HasPrefix(str, generatorPrefix) {
