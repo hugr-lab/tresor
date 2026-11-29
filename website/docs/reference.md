@@ -69,7 +69,7 @@ requests unless `allowed_directories` / `allowed_paths` name their URL ([Securit
 
 | Function | Returns | |
 | --- | --- | --- |
-| `tresor_version()` | `VARCHAR` | tresor's version (`v0.1.1`). |
+| `tresor_version()` | `VARCHAR` | tresor's version (`v0.2.0`). |
 | `tresor_login(service [, login := …, issuer := …, insecure_http := …, remember := …, prompt := …])` | `service`, `issuer`, `client_id`, `flow`, `status`, `url`, `user_code`, `expires_at` | A person's login, answered at once and completed in the background ([From DuckDB UI, Python and IDEs](./clients.md)). `prompt` is `login`, `select_account`, `consent` or `none`. |
 | `tresor_logoff([catalog] [, service := …, issuer := …, client_id := …, detach := …])` | `service`, `issuer`, `client_id`, `removed`, `revoked`, `detached` | Forget a login: every login attached here, the one of a catalog, or one named by service, issuer and client id (all three). Also forgets an application's tokens (`tresor_web_token`). `detach := false` keeps the catalogs, waiting for the next login. |
 | `tresor_web_login(service, refresh_token [, issuer := …, insecure_http := …])` | `service`, `issuer`, `client_id` | A login made elsewhere (a web page), handed over by its refresh token, in memory only ([In a web application](./web.md)). |
@@ -132,6 +132,9 @@ CREATE PERSISTENT SECRET sales_backups IN corp (TYPE mssql_backup_key, CERTIFICA
 attached service, never in DuckDB's memory or local file. The PEM passes through the administrator's DuckDB once; to
 avoid that, write the key in the service's console. The consumer's own type decides how it names its params. For
 mssql's, see its documentation.
+
+tresor-server serves computed parameters from version 0.9.0, with the keys also behind a vault reference or in a KMS
+(EKM in Azure Key Vault): [backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/).
 
 ## The audit
 

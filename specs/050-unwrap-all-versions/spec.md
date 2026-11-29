@@ -1,10 +1,10 @@
 # Spec 050: `unwrap` for every SQL Server backup - PKCS#1 v1.5, RSA 1024, EKM keys; a service that knows no types
 
-- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; 2017's fixtures open, see *Open*)
+- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; to be released in 0.2.0, specs/051)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
-  SQL Server 2017 to 2025 through tresor. The service is a universal secrets server: it only stores secrets and gives
+  SQL Server 2017 to 2025 through tresor. (2017 skipped, the owner 2026-11-29: see *The acceptance*) The service is a universal secrets server: it only stores secrets and gives
   access to them, and knows nothing of secret types. No public params: a consumer chooses by scope.
 - **Amends**: specs/048 (`unwrap`, public params, where the key lives). **tresor**: the DuckDB type
   `tresor_unwrap_key`. **Spans**: tresor-server (the service: v1.5,
@@ -298,7 +298,8 @@ reaches the DuckDB process's memory.
   - no `public` on any descriptor;
   - the key secret seeded by `test_keycloak.sh` for both servers.
 - **The acceptance**, which is the release gate (agreed with mssql-extension and tresor-server):
-  - **SQL Server 2017, 2019, 2022 and 2025.** For each version:
+  - **SQL Server 2019, 2022 and 2025** (2017 skipped by the owner, 2026-11-29: no x86 fixtures, it is seen in
+    operation; the service unwraps 2017's blob with 2019's padding). For each version:
     - all algorithms (AES-128, AES-192, AES-256, TRIPLE_DES_3KEY), and ZSTD for 2025;
     - CHECKSUM and NO_CHECKSUM, striped, a second certificate, a differential over its full;
     - TDE in every form, a rotated DEK;
@@ -319,5 +320,5 @@ reaches the DuckDB process's memory.
 
 ## Open
 
-1. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
-   start under Rosetta. 2017's PLAINTEXTKEYBLOB size is measured there too.
+1. **A duckdb-acl session on hugr-node**: once duckdb-acl and acl-otel are on duckdb-ext-common v0.17.0 (046e1ed) and
+   hugr-node on tresor 0.2.0 with them (specs/051, step 6).
