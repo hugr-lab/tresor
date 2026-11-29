@@ -4,7 +4,7 @@
 - **Date**: 2026-11-29
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-29): release tresor and tresor-server now; then duckdb-acl, acl-otel and hugr-node
-  move their pins. mssql-extension releases its consumer later, on a tresor in community.
+  move their pins. mssql-extension's release is not part of this one.
 - **Supersedes**: specs/049 (withdrawn: the 0.2.0 tag was deleted before any publishing)
 
 ## Summary
@@ -21,12 +21,12 @@ A minor version, because these are features. The version 0.2.0 is reused: its ta
 published from it. The protocol stays **version 1**: the mint additions are advertised by `capabilities.mint` and may
 be ignored, as protocol.md's banner allows.
 
-## Why now, before mssql-extension
+## Why it does not wait for mssql-extension
 
-The order the pieces need: mssql's community build relies on a tresor in community that provides the contract
-(`secret_compute.hpp`, duckdb-ext-common v0.17.0). tresor's code for computed parameters is complete and accepted end
-to end (below); what the backups' format needs per SQL Server version is mssql's (its spec 087), not tresor's - the
-service unwraps the same 44-byte blob with the same paddings for 2017 as for 2019.
+tresor's code for computed parameters is complete and accepted end to end (below), and it provides the contract
+(`secret_compute.hpp`, duckdb-ext-common v0.17.0) any consumer builds on. What the backups' format needs per SQL Server
+version is the consumer's, not tresor's: the service unwraps the same 44-byte blob with the same paddings for 2017 as
+for 2019.
 
 ## Acceptance already run (specs/050)
 
@@ -54,7 +54,7 @@ service unwraps the same 44-byte blob with the same paddings for 2017 as for 201
 5. **Publishing**: a PR to duckdb/community-extensions with the version and `repo.ref`.
 6. **After**: tresor-server's release (its session); duckdb-acl and acl-otel on duckdb-ext-common v0.17.0
    (046e1ed), and hugr-node on tresor's tag with them, in one step (its header check compares `oidc/include/*` and
-   `contracts/*`); mssql-extension told.
+   `contracts/*`).
 
 Steps 3 to 5 are outward and cannot be undone: each waits for the owner's word.
 
