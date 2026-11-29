@@ -1,6 +1,6 @@
 # Spec 051: tresor 0.2.0 - computed parameters for every SQL Server backup, SPIFFE, TOKEN_FILE
 
-- **Status**: in progress
+- **Status**: released (tag v0.2.0 on 4e33888, 2026-11-29); publishing to community in progress
 - **Date**: 2026-11-29
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-29): release tresor and tresor-server now; then duckdb-acl, acl-otel and hugr-node

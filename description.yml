@@ -15,9 +15,8 @@ extension:
 
 repo:
   github: "hugr-lab/tresor"
-  # v0.1.1's commit until v0.2.0 is tagged; then the commit the tag v0.2.0 points at (a SHA rather than the tag name:
-  # a tag can be moved)
-  ref: b2937ac5f901908cf0de179a9027e133c6b3b37f
+  # v0.2.0 - the commit the tag v0.2.0 points at (a SHA rather than the tag name: a tag can be moved)
+  ref: 4e33888a79841bb7ac4c4c14872b2b7aa8cbe905
 
 docs:
   hello_world: |
