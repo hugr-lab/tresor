@@ -7,23 +7,30 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 
-- **Computed parameters** (specs/048): the service computes a parameter's value from the caller's bytes, and the
-  material never leaves it. The first operation is `unwrap`, an RSA-OAEP unwrap of a SQL Server backup's key by the
-  certificate's private key the service holds.
-  - **The protocol** (additions to version 1): `capabilities.mint`, a material's `operations`, a descriptor's
-    `public` params (with `use` only), `POST /v1/secrets/{name}/mint`, and the errors `422 invalid_input` and
-    `429 rate_limited`, all advertised by `capabilities.mint`.
-  - **The client**: a param the service computes is held in DuckDB as the marker `computed`. Another extension asks
-    the secret's storage for its value through duckdb-ext-common's neutral contract `contracts/secret_compute.hpp`
-    (v0.17.0, its spec 020), with no dependency on tresor. It is built for mssql-extension's encrypted backups (its
-    spec 087, not released yet), checked end to end through the reference server. The answer is cached for the service's `cache_ttl` and audited as `mint`.
-  - **SQL**: `corp.mint(secret, param, input [, context])` and a `public` column in `corp.secrets()`. Public params are
-    also shown in `duckdb_secrets()`, without any material being fetched.
+- **Computed parameters** (specs/048, 050): the service computes a parameter's value from the caller's bytes, and the
+  key it uses never leaves it. The first operation is `unwrap`, a SQL Server backup's key unwrapped by the private key
+  of its certificate or asymmetric key, for every version from 2017 to 2025: RSA-OAEP (SHA-256 or, in a KMS, SHA-1),
+  then PKCS#1 v1.5 with implicit rejection; RSA 1024 to 4096; EKM keys in Azure Key Vault (in tresor-server).
+  - **The param holds the reference**: a computed param's value is the service's reference to the operation,
+    `private_key = 'mint+unwrap://key/<name>'`. There is no marker, no public params, and the service knows no secret
+    types: a consumer chooses its secrets by scope and checks each one it fetches.
+  - **The protocol** (additions to version 1): `capabilities.mint`, `POST /v1/secrets/{name}/mint` with
+    `{param, operation, input, context}`, and the errors `422 invalid_input` and `429 rate_limited`, all advertised
+    by `capabilities.mint`.
+  - **The client**: another extension asks the secret's storage for the value through duckdb-ext-common's neutral
+    contract `contracts/secret_compute.hpp` (v0.17.0, its spec 020: `IsComputed(value, operation)`), with no
+    dependency on tresor; it is built for mssql-extension's encrypted backups (its spec 087). The answer is cached for
+    the service's `cache_ttl` and audited as `mint`. Accepted end to end with mssql-extension on SQL Server 2019, 2022
+    and 2025 backups and EKM, through the reference server and tresor-server.
+  - **The key secret**: `CREATE PERSISTENT SECRET … IN corp (TYPE tresor_unwrap_key, KEYS '<PEM>')`, a type of the
+    service's own: never listed, never served, granted to nobody.
+  - **SQL**: `corp.mint(secret, param, input [, context])`, a diagnostic gated by `allow_unredacted_secrets`.
   - **The audit**: the kind `mint` and the reason codes `invalid_input` and `rate_limited`.
-  - **The reference server**: `mint+unwrap://key/<name>` with `unwrap_keys` in its config (PEM files), and
-    `public_params` per secret type (built in for `mssql_backup_key`).
+  - **The reference server**: `unwrap` with keys in `tresor_unwrap_key` secrets or `ref+` references.
 - **windows_arm64**: built and tested by the distribution workflow, and opted into in the community descriptor.
 - **A SPIFFE workload's login** (specs/046): `ASSERTION_SOURCE 'spiffe'` with `ASSERTION_FILE` (the JWT-SVID
   spiffe-helper writes) and `SPIFFE_ID`. The SVID is checked before it is sent - its `sub`, its `aud` (the issuer,
@@ -39,8 +46,9 @@ All notable changes to tresor are documented here. The format follows
 
 ### Changed
 
-- **duckdb-ext-common v0.17.0** (from v0.15.0). Its v0.16.0 changed `oidc/include/oidc_core.hpp`: a build with tresor
-  and duckdb-acl in one image (hugr-node) needs duckdb-acl on v0.16.0 or later (acl #293).
+- **duckdb-ext-common v0.17.0** (046e1ed, from v0.15.0). Its v0.16.0 changed `oidc/include/oidc_core.hpp`, and
+  v0.17.0 adds `contracts/secret_compute.hpp`: a build with tresor, duckdb-acl and acl-otel in one image (hugr-node)
+  needs all three on v0.17.0 (046e1ed), whose shared headers it compares byte for byte.
 
 ### Fixed
 
@@ -157,6 +165,7 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hugr-lab/tresor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hugr-lab/tresor/releases/tag/v0.1.0

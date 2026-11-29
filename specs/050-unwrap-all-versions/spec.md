@@ -1,6 +1,6 @@
 # Spec 050: `unwrap` for every SQL Server backup - PKCS#1 v1.5, RSA 1024, EKM keys; a service that knows no types
 
-- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; 2017's fixtures open, see *Open*)
+- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; released in 0.2.0, specs/051)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
@@ -319,5 +319,6 @@ reaches the DuckDB process's memory.
 
 ## Open
 
-1. **2017 fixtures**: generated on an x86 host (a GitHub runner or hugr-node's host), because the image does not
-   start under Rosetta. 2017's PLAINTEXTKEYBLOB size is measured there too.
+1. **2017 fixtures** are mssql-extension's (its spec 087), generated on an x86 host because the image does not start
+   under Rosetta. They do not hold up tresor's release (the owner, 2026-11-29): the service unwraps 2017's blob with
+   the same paddings as 2019's, and the backup's format is mssql's to read.
