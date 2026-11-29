@@ -11,7 +11,7 @@ title: Development
 git clone --recurse-submodules https://github.com/hugr-lab/tresor.git
 cd tresor
 make vcpkg-setup                            # once: vcpkg builds OpenSSL (or set VCPKG_TOOLCHAIN_PATH)
-GEN=ninja make                              # duckdb (2.0.0) + tresor
+GEN=ninja make                              # duckdb (2.0.1) + tresor
 build/release/test/unittest 'test/sql/*'    # sqllogictests (the attach tests skip without the fake)
 scripts/ci/test_attach.sh                   # the attach tests, against a fake service + IdP
 scripts/ci/smoke_load.sh                    # the artifact, used out of tree, loaded by ATTACH alone
@@ -44,7 +44,7 @@ otherwise):
 
 ```bash
 source <emsdk>/emsdk_env.sh                 # emsdk 6.0.9 active
-OVERRIDE_GIT_DESCRIBE=v2.0.0 make wasm_eh   # also wasm_mvp, wasm_threads (shared memory, specs/044)
+OVERRIDE_GIT_DESCRIBE=v2.0.1 make wasm_eh   # also wasm_mvp, wasm_threads (shared memory, specs/044)
 (cd test/wasm && npm ci && npx playwright install chromium)   # once
 scripts/ci/test_wasm.sh                     # DuckDB-wasm's own shell LOADs it in Chromium, against the fake
 (cd web && npm ci && npm test)              # the page's helper @hugr-lab/tresor-web (needs the duckdb submodule)
@@ -74,7 +74,8 @@ carry the same duckdb-ext-common headers: the build refuses otherwise.
 
 ## Pins
 
-tresor is built for **DuckDB 2.0.0** (the `v2.0.0` tag) at the same duckdb commit as
+tresor is built for DuckDB's **v2.0 branch** at its latest release (**2.0.1**, the `v2.0.1` tag), as the community
+repository builds, at the same duckdb commit as
 [duckdb-acl](https://github.com/hugr-lab/duckdb-acl) and acl-otel: on a server the three load into
 one DuckDB, and loadable extensions must match the host's duckdb exactly. Bump the pins together.
 The test-only extensions stay at the commits duckdb's own tree pins

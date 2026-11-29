@@ -1,6 +1,6 @@
 # The build community-extensions runs, run here first: the very reusable workflow they call, with the
-# same inputs, on every platform they cover. Like duckdb-acl, it builds against DuckDB's release tag
-# (`duckdb_version: v2.0.0`), the pin of our submodule (specs/038).
+# same inputs, on every platform they cover: DuckDB's v2.0 branch (extension-ci-tools' `v2.0-cyanoptera`) and its
+# latest release (`duckdb_version: v2.0.1`), the pin of our submodule, as community builds it (specs/052).
 
 name: Distribution build
 
@@ -20,11 +20,11 @@ concurrency:
 jobs:
   build:
     name: Build extension binaries
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@main
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
       extension_name: tresor
-      duckdb_version: v2.0.0
-      ci_tools_version: main
+      duckdb_version: v2.0.1
+      ci_tools_version: v2.0-cyanoptera
       # windows_arm64 is opt-in in extension-ci-tools: tresor builds and tests there unchanged (as the community build,
       # description.yml's opt_in_platforms)
       opt_in_archs: 'windows_arm64'

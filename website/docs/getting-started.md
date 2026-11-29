@@ -7,7 +7,7 @@ title: Getting started
 
 ## Install
 
-tresor needs DuckDB 2.0.0 exactly: an extension loads only into the DuckDB version it was built for.
+tresor needs DuckDB 2.0 - its latest release (2.0.1 today): an extension loads only into the DuckDB version it was built for, and the community repository builds for the latest.
 
 ```sql
 INSTALL tresor FROM community;

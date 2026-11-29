@@ -14,16 +14,16 @@ ATTACH prefix works).
 ## Technology
 
 - **Language**: C++17 (DuckDB extension standard).
-- **Pins — DuckDB 2.0 (the `v2.0.0` tag) at duckdb-acl's commit, bumped together with duckdb-acl and acl-otel.** On a
+- **Pins — DuckDB's v2.0 branch at its latest release (the `v2.0.1` tag, as community builds) at duckdb-acl's commit, bumped together with duckdb-acl, acl-otel and hugr-node.** On a
   server the three load into one DuckDB, and loadable extensions must match the host's duckdb
   exactly:
 
   | Piece | Where | Pin |
   | --- | --- | --- |
-  | duckdb | submodule `duckdb/` | tag `v2.0.0` (d54cbbe), commit = duckdb-acl's |
-  | extension-ci-tools | submodule `extension-ci-tools/` | `main`, commit = duckdb-acl's |
+  | duckdb | submodule `duckdb/` | tag `v2.0.1` (8d78114), commit = duckdb-acl's (specs/052) |
+  | extension-ci-tools | submodule `extension-ci-tools/` | branch `v2.0-cyanoptera` (c551a04), commit = duckdb-acl's |
   | duckdb-ext-common | submodule `duckdb-ext-common/` | tag `v0.17.0` (keychain/ specs/012, service identities specs/013, the OIDC core's pluggable transport specs/020, its CA bundle specs/030, PKCE on the device flow specs/040, no built-in client in wasm specs/042, a client assertion's type specs/046, `contracts/secret_compute.hpp` specs/048, 050 - tresor provides it (the tag moved before any release to 046e1ed); `oidc/` unchanged since v0.16.0); `oidc_core.hpp` changed in v0.16.0, so duckdb-acl must take the same tag before hugr-node builds both (its header check compares the shared `oidc/include/*` byte for byte) - acl took it in #293 (670d50f, spec 161) - `acl_checkout.sh` checks the contract stamps match |
-  | distribution | `.github/workflows/distribution.yml` | `@main`, `duckdb_version: v2.0.0` |
+  | distribution | `.github/workflows/distribution.yml` | `@v2.0-cyanoptera`, `duckdb_version: v2.0.1` |
   | duckdb-acl (tests only) | `ACL_COMMIT` in `scripts/ci/acl_checkout.sh` | a duckdb-acl commit whose duckdb is ours |
 
 - **Dependencies**: OpenSSL from vcpkg (`vcpkg.json`, static, as in duckdb-acl), for the OIDC core
@@ -31,7 +31,7 @@ ATTACH prefix works).
   which is tresor's HTTP transport (the IdP's flows and the service's API, specs/002) unless
   `tresor_http_client = 'duckdb'` puts DuckDB's HTTPUtil under it (specs/020; the only one in wasm).
 - **Platforms**: Linux, macOS, Windows, wasm. wasm (specs/020, 042: `make wasm_eh`, no `GEN=ninja`, emsdk 6.0.9 as
-  extension-ci-tools, `OVERRIDE_GIT_DESCRIBE=v2.0.0` locally) has no built-in client - no OpenSSL, sockets or threads
+  extension-ci-tools, `OVERRIDE_GIT_DESCRIBE=v2.0.1` locally) has no built-in client - no OpenSSL, sockets or threads
   of its own - and runs on DuckDB's HTTP client with the page's login (`tresor_web_login`, or its token:
   `tresor_web_token`, specs/043); CI LOADs it in DuckDB-wasm's own shell in Chromium (`scripts/ci/test_wasm.sh`).
   `make wasm_threads` turns on `USE_WASM_THREADS` (the Makefile, specs/044): shared memory, or no threads build loads it.
@@ -73,7 +73,7 @@ TRESOR_TEST_HTTPFS=1 GEN=ninja make         # release: duckdb (2.0) + tresor (+ 
 TRESOR_TEST_HTTPFS=1 build/release/test/unittest 'test/sql/*'   # sqllogictests (attach/* skip without TRESOR_TEST_PORT)
 TRESOR_TEST_HTTPFS=1 scripts/ci/test_attach.sh                  # attach/login tests against test/fake/fake_service.py
 TRESOR_HTTP_CLIENT=duckdb scripts/ci/test_attach.sh   # the same on DuckDB's HTTP client (httpfs), as wasm has
-OVERRIDE_GIT_DESCRIBE=v2.0.0 make wasm_eh   # with emsdk 6.0.9 active; then (npm ci + npx playwright install chromium in test/wasm):
+OVERRIDE_GIT_DESCRIBE=v2.0.1 make wasm_eh   # with emsdk 6.0.9 active; then (npm ci + npx playwright install chromium in test/wasm):
 scripts/ci/test_wasm.sh                     # DuckDB-wasm's shell LOADs it in Chromium, against the fake service (specs/042)
 TRESOR_TEST_HTTPFS=1 TRESOR_TEST_CONSUMERS=1 GEN=ninja make     # + postgres_scanner, iceberg, avro (specs/033)
 docker run -d -e POSTGRES_USER=tresor_pg -e POSTGRES_PASSWORD=pg-s3cret -p 127.0.0.1:55433:5432 postgres:17-alpine

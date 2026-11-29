@@ -19,14 +19,14 @@ ATTACH 'tresor:secrets.corp.example' AS corp;
 ```
 
 DuckDB loads an extension only into the exact DuckDB version it was built for, so the application's DuckDB package must
-be 2.0:
+be the same 2.0 release (2.0.1 today, the one the community repository builds for):
 
 | Language | Package on DuckDB 2.0 |
 | --- | --- |
-| Python | `duckdb` 2.0.0 |
-| Go | `github.com/duckdb/duckdb-go/v2` v2.20000.0 |
-| Rust | `duckdb` crate 1.20000.0, linked to DuckDB's `libduckdb` 2.0.0 (not `bundled`, below) |
-| Java / JVM | `org.duckdb:duckdb_jdbc` 2.0.0.0 |
+| Python | `duckdb` 2.0.1 |
+| Go | `github.com/duckdb/duckdb-go/v2` v2.20001.0 |
+| Rust | `duckdb` crate 1.20001.0, linked to DuckDB's `libduckdb` 2.0.1 (not `bundled`, below) |
+| Java / JVM | `org.duckdb:duckdb_jdbc` 2.0.1.0 |
 | .NET | DuckDB.NET: not yet on 2.0 (1.5.x); the code below waits for it |
 | Browser | DuckDB-wasm on 2.0: not on npm yet, see [In a web application](./web.md) |
 
@@ -101,9 +101,9 @@ err = db.QueryRow("SELECT login, name FROM corp.whoami()").Scan(&login, &name)
 
 ### Rust
 
-Link the crate to the `libduckdb` of DuckDB's v2.0.0 release (`duckdb-shared-libs-<platform>.tar.gz`):
+Link the crate to the `libduckdb` of DuckDB's v2.0.1 release (`duckdb-shared-libs-<platform>.tar.gz`):
 `DUCKDB_LIB_DIR=<dir> cargo build`, without the `bundled` feature. A `bundled` build compiles DuckDB without its
-release tag and reports the version `d54cbbe3df`, not `v2.0.0`. It then refuses every extension built for v2.0.0, the
+release tag and reports the version `8d78114e90`, not `v2.0.1`. It then refuses every extension built for v2.0.1, the
 community repository's included.
 
 ```rust
