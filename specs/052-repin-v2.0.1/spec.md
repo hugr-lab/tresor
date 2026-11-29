@@ -25,7 +25,7 @@ community build:
   f71cfdb, postgres_scanner c0f5a3c -> 8b9d0bb, iceberg 4c0c087 -> f979b5b, avro 758fb60 -> 4176191 (with duckdb's
   patches, as before).
 - **The wasm browser test**: DuckDB-wasm's shell on v2.0.1 (duckdb-wasm gh-pages 59400f4, "Web shell: DuckDB v2.0.1").
-- **`ACL_COMMIT`**: duckdb-acl on 8d78114 (its spec 185).
+- **`ACL_COMMIT`**: duckdb-acl 7bf85ed (its #328, spec 185), on 8d78114.
 - **The docs**: DuckDB 2.0's latest release (2.0.1) instead of exactly 2.0.0; the client packages for 2.0.1 (Python
   2.0.1, duckdb-go v2.20001.0, the Rust crate 1.20001.0, JDBC 2.0.1.0).
 
@@ -55,4 +55,4 @@ on the built-in client and on DuckDB's (1528 assertions each); the consumers wit
 
 CI on the branch: every job green, the wasm build in DuckDB-wasm 2.0.1's shell, and `test_keycloak.sh` (136
 assertions) with the actor against real duckdb-acl on 8d78114 (its spec 185); the Distribution build dispatched on the
-branch passed on every platform. `ACL_COMMIT` moves to duckdb-acl's merged commit before this merges.
+branch passed on every platform. `ACL_COMMIT` then moved to duckdb-acl's merged commit 7bf85ed (#328).
