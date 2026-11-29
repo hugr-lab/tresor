@@ -133,6 +133,9 @@ attached service, never in DuckDB's memory or local file. The PEM passes through
 avoid that, write the key in the service's console. The consumer's own type decides how it names its params. For
 mssql's, see its documentation.
 
+tresor-server serves computed parameters from version 0.9.0, with the keys also behind a vault reference or in a KMS
+(EKM in Azure Key Vault): [backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/).
+
 ## The audit
 
 With `tresor_audit_level` other than `off` and DuckDB's logging on for the `tresor` type

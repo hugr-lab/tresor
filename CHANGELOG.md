@@ -34,6 +34,8 @@ All notable changes to tresor are documented here. The format follows
   - **The audit**: the kind `mint` and the reason codes `invalid_input` and `rate_limited`.
   - **The reference server**: `unwrap` with its keys in a `tresor_unwrap_key` secret (`mint+unwrap://key/<name>`);
     `ref+` and KMS keys are tresor-server's.
+  - **The production service**: tresor-server 0.9.0 serves them
+    ([backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/)).
 - **windows_arm64**: built and tested by the distribution workflow, and opted into in the community descriptor.
 - **A SPIFFE workload's login** (specs/046): `ASSERTION_SOURCE 'spiffe'` with `ASSERTION_FILE` (the JWT-SVID
   spiffe-helper writes) and `SPIFFE_ID`. The SVID is checked before it is sent - its `sub`, its `aud` (the issuer,

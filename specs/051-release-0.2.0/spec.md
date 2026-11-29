@@ -52,7 +52,8 @@ for 2019.
    artifact answers `v0.2.0`. pages.yml snapshots the docs as 0.2.0.
 4. **`repo.ref`** becomes the tagged commit's full SHA (a small PR).
 5. **Publishing**: a PR to duckdb/community-extensions with the version and `repo.ref`.
-6. **After**: tresor-server's release (its session); duckdb-acl and acl-otel on duckdb-ext-common v0.17.0
+6. **After**: tresor-server is released already (v0.9.0 on 3254fed, 2026-11-29, which needs tresor 0.2.0 for computed
+   keys); duckdb-acl and acl-otel on duckdb-ext-common v0.17.0
    (046e1ed), and hugr-node on tresor's tag with them, in one step (its header check compares `oidc/include/*` and
    `contracts/*`).
 
