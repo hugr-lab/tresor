@@ -13,11 +13,12 @@ All notable changes to tresor are documented here. The format follows
 
 - **Computed parameters** (specs/048, 050): the service computes a parameter's value from the caller's bytes, and the
   key it uses never leaves it. The first operation is `unwrap`, a SQL Server backup's key unwrapped by the private key
-  of its certificate or asymmetric key, for every version from 2017 to 2025: RSA-OAEP (SHA-256 or, in a KMS, SHA-1),
-  then PKCS#1 v1.5 with implicit rejection; RSA 1024 to 4096; EKM keys in Azure Key Vault (in tresor-server).
+  of its certificate or asymmetric key, for every version from 2017 to 2025, RSA 1024 to 4096: for a key the service
+  holds, RSA-OAEP with SHA-256, then PKCS#1 v1.5 with implicit rejection; for an EKM key in Azure Key Vault
+  (tresor-server), RSA-OAEP with SHA-1 in the vault.
   - **The param holds the reference**: a computed param's value is the service's reference to the operation,
-    `private_key = 'mint+unwrap://key/<name>'`. There is no marker, no public params, and the service knows no secret
-    types: a consumer chooses its secrets by scope and checks each one it fetches.
+    `private_key = 'mint+unwrap://key/<name>'`. The service knows no consumer's secret types (no
+    `mssql_backup_key`): a consumer chooses its secrets by scope and checks each one it fetches.
   - **The protocol** (additions to version 1): `capabilities.mint`, `POST /v1/secrets/{name}/mint` with
     `{param, operation, input, context}`, and the errors `422 invalid_input` and `429 rate_limited`, all advertised
     by `capabilities.mint`.
@@ -25,12 +26,14 @@ All notable changes to tresor are documented here. The format follows
     contract `contracts/secret_compute.hpp` (v0.17.0, its spec 020: `IsComputed(value, operation)`), with no
     dependency on tresor; it is built for mssql-extension's encrypted backups (its spec 087). The answer is cached for
     the service's `cache_ttl` and audited as `mint`. Accepted end to end with mssql-extension on SQL Server 2019, 2022
-    and 2025 backups and EKM, through the reference server and tresor-server.
+    and 2025 backups through the reference server and tresor-server, and on EKM keys through tresor-server (2017
+    wraps its key as 2019 does).
   - **The key secret**: `CREATE PERSISTENT SECRET … IN corp (TYPE tresor_unwrap_key, KEYS '<PEM>')`, a type of the
     service's own: never listed, never served, granted to nobody.
   - **SQL**: `corp.mint(secret, param, input [, context])`, a diagnostic gated by `allow_unredacted_secrets`.
   - **The audit**: the kind `mint` and the reason codes `invalid_input` and `rate_limited`.
-  - **The reference server**: `unwrap` with keys in `tresor_unwrap_key` secrets or `ref+` references.
+  - **The reference server**: `unwrap` with its keys in a `tresor_unwrap_key` secret (`mint+unwrap://key/<name>`);
+    `ref+` and KMS keys are tresor-server's.
 - **windows_arm64**: built and tested by the distribution workflow, and opted into in the community descriptor.
 - **A SPIFFE workload's login** (specs/046): `ASSERTION_SOURCE 'spiffe'` with `ASSERTION_FILE` (the JWT-SVID
   spiffe-helper writes) and `SPIFFE_ID`. The SVID is checked before it is sent - its `sub`, its `aud` (the issuer,

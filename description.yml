@@ -55,7 +55,7 @@ docs:
 
     **Keys that never leave the service.** Some values are computed by the service, not handed out: for an
     encrypted SQL Server backup (2017 to 2025, EKM keys included), the service unwraps the backup's key with the
-    private key it holds, and only the unwrapped key comes back. Another extension asks for it through a neutral
+    private key it holds, or in your key vault for an EKM key, and only the unwrapped key comes back. Another extension asks for it through a neutral
     contract, knowing nothing of tresor; the private key never reaches the laptop.
 
     **Inside your own application.** Python, Go, Rust, Java and DuckDB-wasm in the browser: an app that

@@ -1,10 +1,10 @@
 # Spec 050: `unwrap` for every SQL Server backup - PKCS#1 v1.5, RSA 1024, EKM keys; a service that knows no types
 
-- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; released in 0.2.0, specs/051)
+- **Status**: implemented (2026-11-29, with duckdb-ext-common v0.17.0 at 046e1ed; to be released in 0.2.0, specs/051)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28). Computed parameters ship only when mssql restores real backups from
-  SQL Server 2017 to 2025 through tresor. The service is a universal secrets server: it only stores secrets and gives
+  SQL Server 2017 to 2025 through tresor. (2017 relaxed for tresor's release, the owner 2026-11-29: see *Open*) The service is a universal secrets server: it only stores secrets and gives
   access to them, and knows nothing of secret types. No public params: a consumer chooses by scope.
 - **Amends**: specs/048 (`unwrap`, public params, where the key lives). **tresor**: the DuckDB type
   `tresor_unwrap_key`. **Spans**: tresor-server (the service: v1.5,
