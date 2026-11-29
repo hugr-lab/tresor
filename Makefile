@@ -27,10 +27,9 @@ endif
 override DUCKDB_PREBUILT_LIBRARY :=
 override DUCKDB_PREBUILT_EXTENSIONS :=
 # wasm_threads (specs/044): DuckDB links a loadable extension with shared memory (-pthread -sSHARED_MEMORY=1) only
-# when USE_WASM_THREADS is on (duckdb/CMakeLists.txt, extension_build_tools.cmake), and extension-ci-tools'
-# wasm_threads goal does not turn it on - without it the extension imports a non-shared memory, which no threads build
-# of DuckDB-wasm can link (DuckDB's own wasm_threads extensions have the same flaw). The distribution and community
-# builds run `make wasm_threads`, so it is turned on here.
+# when USE_WASM_THREADS is on (duckdb/CMakeLists.txt, extension_build_tools.cmake) - without it the extension imports
+# a non-shared memory, which no threads build of DuckDB-wasm can link. extension-ci-tools' wasm_threads goal turns it
+# on since v2.0-cyanoptera's #490; it stays on here too, for a ci-tools pin without it.
 ifneq ($(filter wasm_threads,$(MAKECMDGOALS)),)
 EXT_FLAGS += -DUSE_WASM_THREADS=1
 endif
