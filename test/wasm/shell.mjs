@@ -10,6 +10,11 @@ const logs = [];
 page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 let failures = 0;
+// a statement the worker never answers would hang the run (page.evaluate has no timeout): fail it, with the page's log
+const watchdog = setTimeout(() => {
+	console.log('  FAIL no answer in 5 minutes; the page said:\n' + logs.slice(-40).join('\n'));
+	process.exit(1);
+}, 5 * 60 * 1000);
 
 try {
 	await page.goto(`${base}/web/index.html?allowUnsignedExtensions=true`);
@@ -103,6 +108,7 @@ try {
 	if (failures) {
 		console.log('the page said:\n' + logs.slice(-40).join('\n'));
 	}
+	clearTimeout(watchdog);
 	await browser.close();
 }
 console.log(failures ? `FAILED: ${failures}` : 'all passed');
