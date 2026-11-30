@@ -56,3 +56,6 @@ on the built-in client and on DuckDB's (1528 assertions each); the consumers wit
 CI on the branch: every job green, the wasm build in DuckDB-wasm 2.0.1's shell, and `test_keycloak.sh` (136
 assertions) with the actor against real duckdb-acl on 8d78114 (its spec 185); the Distribution build dispatched on the
 branch passed on every platform. `ACL_COMMIT` then moved to duckdb-acl's merged commit 7bf85ed (#328).
+The wasm browser test hung three times in CI (never locally) on its first statement, until GitHub cancelled the
+job after 6 hours; `test/wasm/shell.mjs` now fails after 5 minutes without an answer and prints the page's log.
+The next run passed.
