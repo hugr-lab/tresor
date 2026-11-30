@@ -94,7 +94,7 @@ jobs:
           grep -q '^# skipped 0$' test.log   # the signing cross-check must not skip here
 
   # specs/042: the wasm build (wasm_eh, as distribution builds it: emsdk 6.0.9, no OpenSSL, no sockets) and a real
-  # browser run - DuckDB-wasm's own shell (DuckDB v2.0.0) LOADs it and attaches the fake service (test_wasm.sh)
+  # browser run - DuckDB-wasm's own shell (DuckDB v2.0.1) LOADs it and attaches the fake service (test_wasm.sh)
   wasm:
     name: wasm (wasm_eh, in a browser)
     runs-on: ubuntu-24.04

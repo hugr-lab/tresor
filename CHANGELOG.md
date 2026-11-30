@@ -7,6 +7,12 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **DuckDB v2.0.1** (specs/052): the pins follow DuckDB's v2.0 branch at its latest release, as the community
+  repository builds - duckdb 8d78114, extension-ci-tools `v2.0-cyanoptera`, the test-only extensions at 2.0.1's
+  commits. duckdb-acl, acl-otel and hugr-node move to it with tresor (one DuckDB in a server).
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

@@ -69,3 +69,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [049](049-release-0.2.0/spec.md) | tresor 0.2.0 - computed parameters, SPIFFE, TOKEN_FILE, for DuckDB 2.0.0 | withdrawn (superseded by 051) |
 | [050](050-unwrap-all-versions/spec.md) | `unwrap` for every SQL Server backup - PKCS#1 v1.5, RSA 1024, EKM keys; a service that knows no types | implemented |
 | [051](051-release-0.2.0/spec.md) | tresor 0.2.0 - computed parameters for every SQL Server backup, SPIFFE, TOKEN_FILE | released |
+| [052](052-repin-v2.0.1/spec.md) | re-pin to DuckDB v2.0.1 - the v2.0 branch's latest release, as community builds | in progress |
