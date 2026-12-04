@@ -126,15 +126,54 @@ Whoever holds `use` can unwrap any blob that certificate wraps, so one certifica
 CREATE PERSISTENT SECRET backup_keys IN corp (TYPE tresor_unwrap_key, KEYS '-----BEGIN PRIVATE KEY-----…');
 CREATE PERSISTENT SECRET sales_backups IN corp (TYPE mssql_backup_key, CERTIFICATES ['<base64 DER>'],
     PRIVATE_KEY 'mint+unwrap://key/backup_keys', SCOPE 'az://backups/sales/');
+FROM corp.grant_secret('sales_backups', 'role:sales-restore', ['use']);
 ```
 
 `KEYS` is the keys' text: one PEM, or several one after another. A `tresor_unwrap_key` is created only `IN` an
 attached service, never in DuckDB's memory or local file. The PEM passes through the administrator's DuckDB once; to
-avoid that, write the key in the service's console. The consumer's own type decides how it names its params. For
-mssql's, see its documentation.
+avoid that, write the key in the service's console. The consumer's own type decides how it names its params:
+mssql's `mssql_backup_key` (an EKM key's has `THUMBPRINTS` instead of certificates) is in
+[its documentation](https://github.com/hugr-lab/mssql-extension/blob/main/website/docs/reading/backups.md#keys-kept-in-a-secrets-service).
+Its `SCOPE` is a prefix of the backups' paths, ending in `/`.
+
+**The reader** holds the role, not the key. mssql chooses the secret by the backup's path and certificate, and asks
+tresor for that backup's key; the storage's own secret (`az://…`) may come from the service too:
+
+```sql
+ATTACH 'tresor:secrets.corp.example' AS corp;
+FROM mssql_backup_scan('az://backups/sales/sales_full.bak', 'dbo', 'orders');
+```
 
 tresor-server serves computed parameters from version 0.9.0, with the keys also behind a vault reference or in a KMS
-(EKM in Azure Key Vault): [backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/).
+(EKM in Azure Key Vault): [backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/). It says which
+paddings each key's source serves, and so which SQL Server versions' backups.
+
+#### For an extension
+
+What a consumer of `secret_compute` (duckdb-ext-common v0.17.0, tresor's release of it) can count on:
+
+- **Finding the secret.** `GetSecretByName` in `corp`, or a lookup by path, finds nothing - no error - for a secret
+  that is not there or that the caller may see but not use, so it never hides a local secret of that name. An
+  unreachable service, one that fails (`5xx`), or a login that could not be renewed throws `IOException`; a login
+  that is over, or a detached service, `InvalidInputException`.
+- **Computing.** `Compute` never throws. It fails with a kind:
+
+  | Kind | When |
+  | --- | --- |
+  | `DENIED` | the caller may not use the secret (no `use`, a grant revoked since the list, a duckdb-acl session's grant refused), or no statement is running |
+  | `NOT_COMPUTED` | nothing here computes it: no such secret for this caller, no computed param of that name, a reference to another operation than the one asked, a service without `capabilities.mint`, a detached one |
+  | `INVALID_INPUT` | the input does not compute: over 64 KiB, or the service's `422` (for `unwrap`: not a key that certificate's key unwraps) |
+  | `UNAVAILABLE` | the service or the identity provider cannot be reached, or the service answers `429`, `502`, `503`, `504`: may work later |
+  | `FAILED` | anything else: an operator has to act |
+
+- **How long.** Each request to the service waits at most 30 seconds, after a renewal of the login when the token
+  has expired, and is sent once more after a `401`. A value not cached takes up to three: the list, the material (for
+  the param's reference), the mint. A query's interrupt is not seen during a request, only while tresor waits for a
+  login or a delegation grant.
+- **For whom.** The statement's caller, as for a lookup. The call needs no `allow_unredacted_secrets`; `corp.mint`,
+  which shows the value in SQL, does.
+- **One contract.** The header is the same in both extensions: build against the duckdb-ext-common release tresor
+  uses. Its registry is stamped, and a consumer built on another layout is refused, never misread.
 
 ## The audit
 
