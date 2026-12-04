@@ -150,30 +150,36 @@ paddings each key's source serves, and so which SQL Server versions' backups.
 
 #### For an extension
 
-What a consumer of `secret_compute` (duckdb-ext-common v0.17.0, tresor's release of it) can count on:
+What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0, the release tresor pins: the contract
+`SCMP`, version 1):
 
-- **Finding the secret.** `GetSecretByName` in `corp`, or a lookup by path, finds nothing - no error - for a secret
-  that is not there or that the caller may see but not use, so it never hides a local secret of that name. An
-  unreachable service, one that fails (`5xx`), or a login that could not be renewed throws `IOException`; a login
-  that is over, or a detached service, `InvalidInputException`.
+- **Finding the secret.** `GetSecretByName(name, 'corp')`, or a lookup by path, finds nothing - no error - for a
+  secret that is not there or that the caller may see but not use, and in a service that is detached or logged off.
+  The list does not fail: when the service cannot be reached, the last one is used (none, for a caller never listed).
+  Errors come when a secret's material is fetched (and kept a while once read). An unreachable service, an answer other
+  than `403` or `404`, or a renewal of the login that fails for now throws `IOException`. A login that is over (the
+  identity provider refuses the refresh, or the service the renewed login) throws `InvalidInputException`. Asked with
+  no storage, DuckDB tries each in turn, so such an error also stops a lookup a local secret of that name would answer.
 - **Computing.** `Compute` never throws. It fails with a kind:
 
   | Kind | When |
   | --- | --- |
-  | `DENIED` | the caller may not use the secret (no `use`, a grant revoked since the list, a duckdb-acl session's grant refused), or no statement is running |
-  | `NOT_COMPUTED` | nothing here computes it: no such secret for this caller, no computed param of that name, a reference to another operation than the one asked, a service without `capabilities.mint`, a detached one |
-  | `INVALID_INPUT` | the input does not compute: over 64 KiB, or the service's `422` (for `unwrap`: not a key that certificate's key unwraps) |
-  | `UNAVAILABLE` | the service or the identity provider cannot be reached, or the service answers `429`, `502`, `503`, `504`: may work later |
-  | `FAILED` | anything else: an operator has to act |
+  | `DENIED` | the caller may not use the secret: no `use`, the secret revoked or deleted since the list, a duckdb-acl session's grant refused; or no statement is running |
+  | `NOT_COMPUTED` | nothing here computes it: no such secret for this caller (as in a logged-off service, or one unreachable since before the secret was listed), no computed param of that name, a reference to another operation than the one asked, a service without `capabilities.mint`, a detached one |
+  | `INVALID_INPUT` | over 64 KiB, or the service's `422`: for `unwrap`, one answer for every input or context it cannot unwrap |
+  | `UNAVAILABLE` | the service cannot be reached or answers `429`, `502`, `503`, `504`, or the login cannot be renewed for now: may work later |
+  | `FAILED` | anything else: `403 mint_refused`, a `500`, an answer without a value |
 
-- **How long.** Each request to the service waits at most 30 seconds, after a renewal of the login when the token
-  has expired, and is sent once more after a `401`. A value not cached takes up to three: the list, the material (for
-  the param's reference), the mint. A query's interrupt is not seen during a request, only while tresor waits for a
-  login or a delegation grant.
+- **How long.** A request to the service has a 30-second timeout to connect and another for each read, which is not a
+  bound on the whole exchange. A renewal of the login before it (a minute before the token expires) and one retry after
+  a `401` add their own. A value not cached usually takes three requests: the list, the material (for the param's
+  reference), the mint. A query's interrupt is not seen during a request: tresor checks it only while it waits for a
+  login `tresor_login` started, or for a duckdb-acl session's delegation grant.
 - **For whom.** The statement's caller, as for a lookup. The call needs no `allow_unredacted_secrets`; `corp.mint`,
   which shows the value in SQL, does.
-- **One contract.** The header is the same in both extensions: build against the duckdb-ext-common release tresor
-  uses. Its registry is stamped, and a consumer built on another layout is refused, never misread.
+- **One contract.** The header is compiled into both extensions: build against the release tresor pins. The registry
+  they meet in is stamped, and on another version whichever side comes second gets nothing from it - the consumer no
+  registry, or its call `NOT_COMPUTED` - never a misread.
 
 ## The audit
 
