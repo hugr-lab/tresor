@@ -132,6 +132,25 @@ void ExpectFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	result.Reference(Value::BLOB(value.Data(), value.Size()), count_t(args.size()));
 }
 
+//! The statement interrupted (as Ctrl-C does) before it asks, with no lookup first: what a wait inside the storage
+//! (an acl session's grant) answers then. Arguments: the storage, the secret, the input.
+void InterruptedFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = state.GetContext();
+	ComputeRequest request;
+	request.storage = Text(args.data[0].GetValue(0));
+	request.secret = Text(args.data[1].GetValue(0));
+	request.param = "private_key";
+	request.operation = "unwrap";
+	request.input = StringValue::Get(args.data[2].GetValue(0));
+	context.Interrupt();
+	ComputedValue value;
+	ComputeError error;
+	if (!Registry(context)->Compute(context, request, value, error)) {
+		Throw(error);
+	}
+	result.Reference(Value::BLOB(value.Data(), value.Size()), count_t(args.size()));
+}
+
 //! Several threads computing at once with the statement's context, as a striped backup's readers do: how many got
 //! the same value as the first.
 void ParallelFun(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -288,6 +307,7 @@ void ComputeConsumerExtension::Load(ExtensionLoader &loader) {
 	auto blob = LogicalType::BLOB;
 	Register(loader, "compute_consumer", {text, blob, text, text}, blob, ComputeFun);
 	Register(loader, "compute_consumer_expect", {text, blob, text}, blob, ExpectFun);
+	Register(loader, "compute_consumer_interrupted", {text, text, blob}, blob, InterruptedFun);
 	Register(loader, "compute_consumer_parallel", {text, blob, LogicalType::INTEGER}, LogicalType::BIGINT, ParallelFun);
 	Register(loader, "compute_consumer_choose", {text, text}, text, ChooseFun);
 	Register(loader, "compute_consumer_after", {text, blob}, LogicalType::BOOLEAN, AfterFun);

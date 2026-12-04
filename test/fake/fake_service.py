@@ -217,6 +217,9 @@ MINT_SECRETS = {
     # the mint's answers on demand: the input names one (below)
     "bk_answers": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], 
                    "params": {"private_key": UNWRAP}},
+    # its material is never let in (401, also after the client renews its login): the login is over for it
+    "bk_unauth": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
+                  "params": {"private_key": UNWRAP}},
     # the test's controls, through a mint: revoke:<name>, grant:<name>, bump:<name> (its version)
     "ctl": {"type": "mssql_backup_key", "scope": [], "permissions": ["use"], "params": {"private_key": UNWRAP}},
 }
@@ -969,6 +972,9 @@ class Handler(BaseHTTPRequestHandler):
         sec = MINT_SECRETS.get(name)
         if sec is None:
             self.problem(404, "not_found", "no secret %s" % name)
+            return
+        if name == "bk_unauth":
+            self.problem(401, "unauthenticated", "token missing, invalid or expired")
             return
         d = self.mint_descriptor(name, sec)
         if "use" not in d["permissions"]:
