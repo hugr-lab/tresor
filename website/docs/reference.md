@@ -126,15 +126,60 @@ Whoever holds `use` can unwrap any blob that certificate wraps, so one certifica
 CREATE PERSISTENT SECRET backup_keys IN corp (TYPE tresor_unwrap_key, KEYS '-----BEGIN PRIVATE KEY-----…');
 CREATE PERSISTENT SECRET sales_backups IN corp (TYPE mssql_backup_key, CERTIFICATES ['<base64 DER>'],
     PRIVATE_KEY 'mint+unwrap://key/backup_keys', SCOPE 'az://backups/sales/');
+FROM corp.grant_secret('sales_backups', 'role:sales-restore', ['use']);
 ```
 
 `KEYS` is the keys' text: one PEM, or several one after another. A `tresor_unwrap_key` is created only `IN` an
 attached service, never in DuckDB's memory or local file. The PEM passes through the administrator's DuckDB once; to
-avoid that, write the key in the service's console. The consumer's own type decides how it names its params. For
-mssql's, see its documentation.
+avoid that, write the key in the service's console. The consumer's own type decides how it names its params:
+mssql's `mssql_backup_key` (an EKM key's has `THUMBPRINTS` instead of certificates) is in
+[its documentation](https://github.com/hugr-lab/mssql-extension/blob/main/website/docs/reading/backups.md#keys-kept-in-a-secrets-service).
+Its `SCOPE` is a prefix of the backups' paths, ending in `/`.
+
+**The reader** holds the role, not the key. mssql chooses the secret by the backup's path and certificate, and asks
+tresor for that backup's key; the storage's own secret (`az://…`) may come from the service too:
+
+```sql
+ATTACH 'tresor:secrets.corp.example' AS corp;
+FROM mssql_backup_scan('az://backups/sales/sales_full.bak', 'dbo', 'orders');
+```
 
 tresor-server serves computed parameters from version 0.9.0, with the keys also behind a vault reference or in a KMS
-(EKM in Azure Key Vault): [backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/).
+(EKM in Azure Key Vault): [backup keys](https://hugr-lab.com/docs/tresor-server/backup-keys/). It says which
+paddings each key's source serves, and so which SQL Server versions' backups.
+
+#### For an extension
+
+What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0, the release tresor pins: the contract
+`SCMP`, version 1):
+
+- **Finding the secret.** `GetSecretByName(name, 'corp')`, or a lookup by path, finds nothing - no error - for a
+  secret that is not there or that the caller may see but not use, and in a service that is detached or logged off.
+  The list does not fail: when the service cannot be reached, the last one is used (none, for a caller never listed).
+  Errors come when a secret's material is fetched (and kept a while once read). An unreachable service, an answer other
+  than `403` or `404`, or a renewal of the login that fails for now throws `IOException`. A login that is over (the
+  identity provider refuses the refresh, or the service the renewed login) throws `InvalidInputException`. Asked with
+  no storage, DuckDB tries each in turn, so such an error also stops a lookup a local secret of that name would answer.
+- **Computing.** `Compute` never throws. It fails with a kind:
+
+  | Kind | When |
+  | --- | --- |
+  | `DENIED` | the caller may not use the secret: no `use`, the secret revoked or deleted since the list, a duckdb-acl session's grant refused; or no statement is running |
+  | `NOT_COMPUTED` | nothing here computes it: no such secret for this caller (as in a logged-off service, or one unreachable since before the secret was listed), no computed param of that name, a reference to another operation than the one asked, a service without `capabilities.mint`, a detached one |
+  | `INVALID_INPUT` | over 64 KiB, or the service's `422`: for `unwrap`, one answer for every input or context it cannot unwrap |
+  | `UNAVAILABLE` | the service cannot be reached or answers `429`, `502`, `503`, `504`, or the login cannot be renewed for now: may work later |
+  | `FAILED` | anything else: `403 mint_refused`, a `500`, an answer without a value |
+
+- **How long.** A request to the service has a 30-second timeout to connect and another for each read, which is not a
+  bound on the whole exchange. A renewal of the login before it (a minute before the token expires) and one retry after
+  a `401` add their own. A value not cached usually takes three requests: the list, the material (for the param's
+  reference), the mint. A query's interrupt is not seen during a request: tresor checks it only while it waits for a
+  login `tresor_login` started, or for a duckdb-acl session's delegation grant.
+- **For whom.** The statement's caller, as for a lookup. The call needs no `allow_unredacted_secrets`; `corp.mint`,
+  which shows the value in SQL, does.
+- **One contract.** The header is compiled into both extensions: build against the release tresor pins. The registry
+  they meet in is stamped, and on another version whichever side comes second gets nothing from it - the consumer no
+  registry, or its call `NOT_COMPUTED` - never a misread.
 
 ## The audit
 
