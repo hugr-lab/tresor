@@ -235,7 +235,8 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		}
 	}
 	if (!view || !found) {
-		return Fail(error, ComputeErrorKind::NOT_COMPUTED,
+		// a list the statement's interrupt ended (its wait for a login tresor_login started) is not an answer
+		return Fail(error, context.IsInterrupted() ? ComputeErrorKind::UNAVAILABLE : ComputeErrorKind::NOT_COMPUTED,
 		            "tresor: " + storage_name + " lists no secret " + request.secret + " for this caller");
 	}
 	auto &d = *found;

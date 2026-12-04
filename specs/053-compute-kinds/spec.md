@@ -22,9 +22,12 @@ statement on any other. Two failures came back as `FAILED` ("an operator has to 
 
 ## Design
 
-- `KindOf` maps `ExceptionType::INTERRUPT` to `UNAVAILABLE`.
-- `ComputeFor`: a refused caller is `UNAVAILABLE` when the statement is interrupted (the grant's wait ended by it),
-  `DENIED` otherwise.
+- `ComputeFor`, by the statement's `IsInterrupted()`: a refused caller is `UNAVAILABLE` when it is (the grant's wait
+  ended by it), `DENIED` otherwise; a list that names nothing for the caller `UNAVAILABLE` when it is (a logged-off
+  session waits for a pending login while it fetches the list, and the interrupt ends that wait there), else
+  `NOT_COMPUTED`.
+- `KindOf` maps `ExceptionType::INTERRUPT` to `UNAVAILABLE`: the same wait met later, by the material's fetch or the
+  mint (a logoff and a new `tresor_login` between the list and them).
 - `MaterialOf` sets its `failed_status` to `NOT_LET_IN` when the call itself threw `InvalidInputException` (the
   login over, the catalog detached); `ComputeFor`'s material read answers that as the mint request does, through
   one `not_let_in` (a detached catalog `NOT_COMPUTED`, else `DENIED`). An `InvalidInputException` of the material's
@@ -38,5 +41,8 @@ No protocol change. The docs' kinds table (`reference.md`, For an extension) nam
   after the renewed login: `corp.mint` is refused with a Permission Error (`DENIED`), no longer an IO Error.
 - `test/sql/attach/mint_sessions.test`: an acl session whose grant is pending (the fake's slow exchange, 3 s);
   `compute_consumer_interrupted` interrupts the statement, then asks with no lookup first: `UNAVAILABLE`, at once.
-- The login's wait (`InterruptException`) is not reproduced by a test: it needs a `tresor_login` pending after a
-  logoff while the statement is interrupted. The mapping is one `case` in `KindOf`.
+- The login's wait is not reproduced by a test: it needs a `tresor_login` pending after a logoff while the statement
+  is interrupted. It ends in the list's branch (`IsInterrupted()`, as the grant's) or, met later, in `KindOf`'s case.
+- Left as it was: a logoff met between the list and the material or mint call (that same race) is `DENIED` through
+  the not-let-in path, as the mint request answered before; a grant still pending at `SESSION_GRANT_WAIT`, or an
+  exchange that failed for a transient reason, is a refused caller, `DENIED`.
