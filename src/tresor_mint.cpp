@@ -131,6 +131,8 @@ ComputeErrorKind KindOf(const std::exception &ex) {
 	case ExceptionType::IO:
 	case ExceptionType::HTTP:
 	case ExceptionType::CONNECTION:
+	// the statement interrupted while tresor waited (for a login): neither a refusal nor an operator's to fix
+	case ExceptionType::INTERRUPT:
 		return ComputeErrorKind::UNAVAILABLE;
 	default:
 		return ComputeErrorKind::FAILED;
@@ -209,7 +211,9 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		return Fail(error, ComputeErrorKind::NOT_COMPUTED, "tresor: " + storage_name + " is detached");
 	}
 	if (!caller.refused.empty()) {
-		return Fail(error, ComputeErrorKind::DENIED, "tresor: " + storage_name + ": " + caller.refused);
+		// a wait for the acl session's grant that the statement's interrupt ended is no refusal
+		return Fail(error, context.IsInterrupted() ? ComputeErrorKind::UNAVAILABLE : ComputeErrorKind::DENIED,
+		            "tresor: " + storage_name + ": " + caller.refused);
 	}
 	auto &host = caller.session->Info().host;
 	auto &capabilities = caller.session->Info().capabilities;
@@ -231,7 +235,8 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		}
 	}
 	if (!view || !found) {
-		return Fail(error, ComputeErrorKind::NOT_COMPUTED,
+		// a list the statement's interrupt ended (its wait for a login tresor_login started) is not an answer
+		return Fail(error, context.IsInterrupted() ? ComputeErrorKind::UNAVAILABLE : ComputeErrorKind::NOT_COMPUTED,
 		            "tresor: " + storage_name + " lists no secret " + request.secret + " for this caller");
 	}
 	auto &d = *found;
@@ -242,6 +247,15 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 	auto transaction = CatalogTransaction::GetSystemCatalogTransaction(context);
 	// the material's computed params (mint+<operation>://): from the cache, as a lookup reads it, else fetched
 	string operation; // the one the param's value names (specs/050): sent, and checked by the service
+	// a call not let in - the service refused the renewed login (a 401 after the retry), or it was logged off - is
+	// DENIED wherever it comes, the material's fetch or the mint; a DETACH meanwhile computes nothing
+	auto not_let_in = [&](const string &why) {
+		if (Current() != caller.session) {
+			return Fail(error, ComputeErrorKind::NOT_COMPUTED, "tresor: " + storage_name + " is detached");
+		}
+		return Fail(error, ComputeErrorKind::DENIED, "tresor: computing " + what + ": " + why);
+	};
+	string refused_login;
 	auto declares = [&](bool fresh) -> int {
 		if (fresh) {
 			lock_guard<mutex> guard(lock);
@@ -258,6 +272,12 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 			}
 			// a material the service answered but will not serve (403 mint_refused, 500, no params): FAILED
 			throw std::runtime_error(ErrorData(ex).RawMessage());
+		} catch (InvalidInputException &ex) {
+			if (status != NOT_LET_IN) {
+				throw; // the material's own (a param it cannot hold): FAILED
+			}
+			refused_login = ErrorData(ex).RawMessage();
+			return -2;
 		}
 		if (!material) {
 			return -1; // gone, or no longer the caller's to use
@@ -271,6 +291,9 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		return 0;
 	};
 	auto declared = declares(false);
+	if (declared == -2) {
+		return not_let_in(refused_login);
+	}
 	if (declared < 0) {
 		return Fail(error, ComputeErrorKind::DENIED,
 		            "tresor: the secret " + d.name + " of " + host + " is no longer this caller's to use");
@@ -337,11 +360,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		response = caller.Call("POST", "/v1/secrets/" + EncodePathSegment(d.name) + "/mint", body);
 	} catch (InvalidInputException &ex) {
 		audited.Failed(ex);
-		if (Current() != caller.session) {
-			return Fail(error, ComputeErrorKind::NOT_COMPUTED, "tresor: " + storage_name + " is detached");
-		}
-		// the service refused the renewed login (a 401 after the retry), or it was logged off: not let in
-		return Fail(error, ComputeErrorKind::DENIED, "tresor: computing " + what + ": " + ErrorData(ex).RawMessage());
+		return not_let_in(ErrorData(ex).RawMessage());
 	} catch (std::exception &ex) {
 		audited.Failed(ex);
 		throw; // mapped by Compute: a refused grant DENIED, an unreachable service UNAVAILABLE
@@ -366,6 +385,9 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		if (response.status == 404) {
 			// read the material again: the param no longer an operation, or the secret gone
 			auto again = declares(true);
+			if (again == -2) {
+				return not_let_in(refused_login);
+			}
 			return Fail(error, again < 0 ? ComputeErrorKind::DENIED : ComputeErrorKind::NOT_COMPUTED, problem());
 		}
 		if (response.status == 422) {

@@ -1,6 +1,6 @@
 # Spec 052: re-pin to DuckDB v2.0.1 - the v2.0 branch's latest release, as community builds
 
-- **Status**: in progress
+- **Status**: implemented (#103)
 - **Date**: 2026-11-29
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-29): move everything to DuckDB v2.0.1 - tresor, duckdb-acl (its spec 185), acl-otel,

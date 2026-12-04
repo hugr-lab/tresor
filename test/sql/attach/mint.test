@@ -147,6 +147,12 @@ SELECT corp.mint('bk_admin', 'private_key', 'abc'::BLOB);
 ----
 <REGEX>:.*Permission Error.*may not use the secret bk_admin.*
 
+# the material's fetch not let in (a 401 after the renewed login): DENIED, as at the mint - not FAILED
+statement error
+SELECT corp.mint('bk_unauth', 'private_key', 'abc'::BLOB);
+----
+<REGEX>:.*Permission Error.*refused the renewed login.*
+
 # one failure for the computation, the service's detail - never the input
 statement error
 SELECT corp.mint('bk', 'private_key', 'bad-input-1234'::BLOB);

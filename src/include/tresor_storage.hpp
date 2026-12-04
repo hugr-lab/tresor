@@ -158,9 +158,12 @@ private:
 	//! The descriptors to decide with. The list is refreshed when stale; a failed refresh keeps the last
 	//! list authoritative and backs off.
 	vector<Descriptor> Snapshot(const Caller &caller, shared_ptr<View> &view_out);
+	//! A material fetch's `failed_status` when the call was not let in: the login is over, or the catalog detached.
+	static constexpr int NOT_LET_IN = -1;
 	//! The material of a listed secret, from the view's cache or the service; null when the service no
 	//! longer has it for this caller (404/403). No lock held across the network. Audited as `kind` (lookup,
-	//! refresh) when it calls the service; a cache hit is counted, not emitted.
+	//! refresh) when it calls the service; a cache hit is counted, not emitted. `failed_status`: what the
+	//! service answered, or NOT_LET_IN.
 	unique_ptr<const BaseSecret> MaterialOf(const Caller &caller, View &view, const Descriptor &descriptor,
 	                                        optional_ptr<CatalogTransaction> transaction, const string &kind = "lookup",
 	                                        optional_ptr<vector<std::pair<string, string>>> operations = nullptr,

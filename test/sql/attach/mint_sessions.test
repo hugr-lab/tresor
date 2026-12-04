@@ -98,3 +98,31 @@ true
 
 statement ok
 SET acl_stub_session = '';
+
+# a statement interrupted (Ctrl-C) while it waits for a session's grant - a slow exchange, 3 s: the wait ends at once,
+# and the call is UNAVAILABLE, no refusal (compute_consumer interrupts it, then asks with no lookup first)
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/compute_consumer/compute_consumer.duckdb_extension';
+
+query I
+SELECT acl_stub_open('m4', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm4';
+
+# one thread: the function's error is pushed before the statement's own interrupt check could answer first
+statement ok
+SET threads = 1;
+
+statement error
+SELECT compute_consumer_interrupted('corp', 'sess_bk', 'abc'::BLOB);
+----
+UNAVAILABLE
+
+statement ok
+RESET threads;
+
+statement ok
+SET acl_stub_session = '';

@@ -13,6 +13,13 @@ All notable changes to tresor are documented here. The format follows
   repository builds - duckdb 8d78114, extension-ci-tools `v2.0-cyanoptera`, the test-only extensions at 2.0.1's
   commits. duckdb-acl, acl-otel and hugr-node move to it with tresor (one DuckDB in a server).
 
+### Fixed
+
+- **A computed parameter's failure kinds** (specs/053): a statement's interrupt that ends a wait inside tresor (a
+  login, an acl session's grant) is `UNAVAILABLE`, no longer `FAILED` or `DENIED`; a login that is over is `DENIED`
+  wherever the call meets it, no longer `FAILED` when the material's fetch does. A consumer such as mssql decides by
+  the kind.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

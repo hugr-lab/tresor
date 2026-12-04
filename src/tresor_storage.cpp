@@ -899,6 +899,9 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		return nullptr; // the service refused the session's grant (marked by the call): a lookup finds nothing
 	} catch (std::exception &ex) {
 		audited.Failed(ex);
+		if (failed_status && ErrorData(ex).Type() == ExceptionType::INVALID_INPUT) {
+			*failed_status = NOT_LET_IN; // the login is over, or the catalog detached meanwhile
+		}
 		throw;
 	}
 	if (failed_status) {
