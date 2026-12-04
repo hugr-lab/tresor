@@ -164,10 +164,10 @@ What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0, the
 
   | Kind | When |
   | --- | --- |
-  | `DENIED` | the caller may not use the secret: no `use`, the secret revoked or deleted since the list, a duckdb-acl session's grant refused; or no statement is running |
+  | `DENIED` | the caller may not use the secret: no `use`, the secret revoked or deleted since the list, a duckdb-acl session's grant refused, a login that is over; or no statement is running |
   | `NOT_COMPUTED` | nothing here computes it: no such secret for this caller (as in a logged-off service, or one unreachable since before the secret was listed), no computed param of that name, a reference to another operation than the one asked, a service without `capabilities.mint`, a detached one |
   | `INVALID_INPUT` | over 64 KiB, or the service's `422`: for `unwrap`, one answer for every input or context it cannot unwrap |
-  | `UNAVAILABLE` | the service cannot be reached or answers `429`, `502`, `503`, `504`, or the login cannot be renewed for now: may work later |
+  | `UNAVAILABLE` | the service cannot be reached or answers `429`, `502`, `503`, `504`, the login cannot be renewed for now, or the statement's interrupt ended a wait for a login or a grant: may work later |
   | `FAILED` | anything else: `403 mint_refused`, a `500`, an answer without a value |
 
 - **How long.** A request to the service has a 30-second timeout to connect and another for each read, which is not a
