@@ -142,6 +142,10 @@ build/release/test/unittest 'test/sql/*'
 The [Development](https://hugr-lab.com/docs/tresor/development/) page covers the tests (against a fake service and
 Keycloak), the wasm build and the reference server. Changes are in the [CHANGELOG](CHANGELOG.md).
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): issues first for larger changes, and every commit signed off (DCO).
+
 ## License
 
 MIT, see [LICENSE](LICENSE). tresor-server is licensed separately (BUSL 1.1).
