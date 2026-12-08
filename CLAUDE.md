@@ -148,7 +148,9 @@ pointers, braces always, short comments. 2.0 API drift to expect: `ScalarFunctio
 One lightweight spec per feature under `specs/` (see [specs/README.md](specs/README.md)): write it
 from `specs/TEMPLATE.md` before or alongside the work, keep it current, supersede instead of
 rewriting. Changes spanning duckdb-ext-common / duckdb-acl / acl-otel are specced in each repository.
-Do not commit `design/`; do not push without being asked.
+Do not commit `design/`; do not push without being asked. Contributions: the DCO check
+(`.github/workflows/dco.yml`, `CONTRIBUTING.md`) fails an outside PR whose commits lack `Signed-off-by`; the
+maintainer's and bots' PRs are exempt.
 
 ## Reference repos (local)
 
