@@ -53,6 +53,15 @@ try {
 	};
 
 	const host = new URL(base).host;
+	// DuckDB-wasm 2.0.1 (duckdb-wasm#2352): any LOAD also loads httpfs, whose load re-enters itself - LOAD httpfs fails
+	// with "already registered secret type", and another extension's LOAD sometimes never answers. httpfs loaded once
+	// first (failing so), later LOADs answer. A shell with the fix loads it: this check fails then - drop the step.
+	const httpfs = await run('LOAD httpfs');
+	check(
+		!httpfs.ok && /already registered secret type/.test(httpfs.error || ''),
+		'DuckDB-wasm 2.0.1: LOAD httpfs first, failing as duckdb-wasm#2352 says',
+		httpfs.ok ? 'it loaded: the shell has the fix - drop this step' : httpfs.error,
+	);
 	const loaded = await run(`LOAD '${base}/web/tresor.duckdb_extension.wasm'`);
 	check(loaded.ok, 'LOAD tresor in DuckDB-wasm', loaded.error);
 	const version = await value('SELECT tresor_version()');

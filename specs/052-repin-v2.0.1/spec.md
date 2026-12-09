@@ -59,3 +59,9 @@ branch passed on every platform. `ACL_COMMIT` then moved to duckdb-acl's merged 
 The wasm browser test hung three times in CI (never locally) on its first statement, until GitHub cancelled the
 job after 6 hours; `test/wasm/shell.mjs` now fails after 5 minutes without an answer and prints the page's log.
 The next run passed.
+
+The cause, found 2026-12-09 (it hung 3 times in 10 locally too): in DuckDB-wasm 2.0.1 any `LOAD` also loads httpfs,
+whose load re-enters itself. `LOAD httpfs` fails with *already registered secret type "s3"*, and another extension's
+`LOAD` - tresor's, or a plain `LOAD inet` - sometimes never answers. Reported as duckdb-wasm#2352. `shell.mjs` loads
+httpfs first and checks it fails so; after that, 12 runs in 12 answered. `web.md` gives a page the same workaround.
+Drop the step with a shell that has the fix (its check fails then).

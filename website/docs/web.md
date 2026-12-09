@@ -129,6 +129,13 @@ if (outcome === "attached") {
 5. **`ATTACH`es.** tresor renews the access token from the refresh token, as it renews a remembered
    login.
 
+:::warning DuckDB-wasm 2.0.1
+Loading any extension there also loads httpfs, whose load re-enters itself, and the `LOAD` sometimes
+never answers ([duckdb-wasm#2352](https://github.com/duckdb/duckdb-wasm/issues/2352)). Until a
+DuckDB-wasm with the fix, run `LOAD httpfs` once before `attachTresor` and ignore its error
+(*Attempted to register an already registered secret type: "s3"*): the loads after it answer.
+:::
+
 A login lives as long as the tab: every load of the page logs in anew (asking nothing while the IdP's
 session lives). When the refresh token expires while the page is open (Entra: 24 hours), queries on
 `corp` fail with *the login … is over - a new login is needed*: `DETACH corp` and call `attachTresor`
