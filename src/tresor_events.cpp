@@ -418,5 +418,18 @@ string ValidTraceparent(const string &text) {
 	return text;
 }
 
+string ValidCorrelationId(const string &text) {
+	if (text.empty() || text.size() > 128) {
+		return string();
+	}
+	for (auto c : text) {
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+		      c == ':' || c == '-')) {
+			return string();
+		}
+	}
+	return text;
+}
+
 } // namespace tresor
 } // namespace duckdb

@@ -53,7 +53,8 @@ fixes only what a client sees.
   cross-origin. A service meant for such pages **SHOULD** answer CORS for the origins it trusts, on
   every route its discovery included:
   - a preflight (`OPTIONS`) allowing the methods above and the request headers `Authorization`,
-    `Content-Type`, `Accept`, `Delegation`, `If-Match`, `If-None-Match` and `traceparent`;
+    `Content-Type`, `Accept`, `Delegation`, `If-Match`, `If-None-Match`, `traceparent` and
+    `X-Correlation-Id`;
   - `Access-Control-Allow-Origin` with the page's origin (never `*` with credentials; a client sends
     no cookies) and `Access-Control-Expose-Headers: ETag`.
 
@@ -562,7 +563,18 @@ statement has one and it is well-formed.
 - A service **MUST NOT** trust the header for anything but correlation. It says nothing about who
   calls, and it is never a reason to allow or refuse.
 - A malformed `traceparent` is ignored: never an error, never logged as it came.
-- No other trace header (`tracestate`, `baggage`) is defined.
+
+A client may also send `X-Correlation-Id` with any request: the correlation id of the work that made
+the call (on a duckdb-acl node, the statement's: its `TRACE '<id>'`, or the id its client sent). Its
+value is 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`. tresor sends it only when
+the statement has one of that shape. A request may carry either header, both or neither.
+
+- A service **MAY** keep it in its audit and its logs, next to the trace id.
+- A service **MUST NOT** trust it for anything but correlation, as `traceparent`: it says nothing
+  about who calls or what they may do.
+- A value of another shape is ignored: never an error, never logged as it came.
+
+No other trace header (`tracestate`, `baggage`) is defined.
 
 ## Errors
 

@@ -83,6 +83,10 @@ ServiceResponse Caller::Call(const string &method, const string &path, const str
 	if (!traceparent.empty()) {
 		headers["traceparent"] = traceparent; // the statement's trace goes on at the service (protocol, Tracing)
 	}
+	auto correlation = ValidCorrelationId(correlation_id);
+	if (!correlation.empty()) {
+		headers["X-Correlation-Id"] = correlation; // and its correlation id, in the shape the protocol allows
+	}
 	if (IsNode()) {
 		return session->Call(method, path, body, headers, 30, interrupted);
 	}

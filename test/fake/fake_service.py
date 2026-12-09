@@ -1142,7 +1142,9 @@ class Handler(BaseHTTPRequestHandler):
                           "params": {}, "redact_keys": [], "gone": True},
             # the trace context this very request came with (specs/011): dynamic, so never served from cache
             "traced": {"type": "http", "scope": ["https://traced.example"], "permissions": ["use"], "dynamic": True,
-                       "params": {"trace_seen": self.headers.get("traceparent", "none")}, "redact_keys": []},
+                       "params": {"trace_seen": self.headers.get("traceparent", "none"),
+                                  "correlation_seen": self.headers.get("X-Correlation-Id", "none")},
+                       "redact_keys": []},
         }
         if realm == "actmint":  # specs/048: computed for the effective user, a value reusable for 60 s
             listing["sess_bk"] = {"type": "mssql_backup_key", "scope": [], "permissions": ["use"],
