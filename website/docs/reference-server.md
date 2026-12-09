@@ -27,7 +27,8 @@ The production service is [tresor-server](https://github.com/hugr-lab/tresor-ser
   - asymmetric algorithms only.
 
 - Tracing: the request log names the caller's `trace_id` and `parent_span_id` from a well-formed
-  `traceparent`. It does not export spans; a production service would.
+  `traceparent`, and its `correlation_id` from a well-formed `X-Correlation-Id`. It does not export
+  spans; a production service would.
 - Delegation: grant exchange, the `Delegation` header, and actor policy (tresor specs/009: under a
   grant a server uses its own grants for the user, and passes management through only for admins).
 

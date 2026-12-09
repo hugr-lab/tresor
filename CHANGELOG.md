@@ -13,6 +13,9 @@ All notable changes to tresor are documented here. The format follows
   for a statement duckdb-acl decided - the secret and the grant of a native user's `CREATE USER` - sends the
   statement's `traceparent` to the service and carries it on tresor's events, as a session's statement already did.
   Needs duckdb-acl with the `acl_connection` contract 3: tresor and acl move to it together.
+- **`X-Correlation-Id`** (specs/055, the protocol's Tracing): the statement's correlation id goes to the service, with
+  or without a `traceparent`, when it is 1-128 characters of `[A-Za-z0-9._:-]`. A service may keep it in its audit and never
+  trusts it. The reference server allows it in CORS and logs it.
 
 ### Changed
 

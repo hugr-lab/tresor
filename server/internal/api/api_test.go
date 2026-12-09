@@ -512,6 +512,19 @@ func TestTraceIDs(t *testing.T) {
 	}
 }
 
+func TestCorrelationID(t *testing.T) {
+	for _, good := range []string{"corr-1", "req.7:a_B-9", strings.Repeat("a", 128)} {
+		if id, ok := correlationID(good); !ok || id != good {
+			t.Fatalf("refused %q", good)
+		}
+	}
+	for _, bad := range []string{"", "corr 1", strings.Repeat("a", 129), "corr\nforged=1", "corr/1", "c\u00f6rr"} {
+		if _, ok := correlationID(bad); ok {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
 // tresor specs/020: a web page's DuckDB-wasm calls the API from a browser - CORS for the configured origins only.
 func TestCORS(t *testing.T) {
 	f := newFixture(t, "")
@@ -537,6 +550,7 @@ func TestCORS(t *testing.T) {
 	if preflight.StatusCode != http.StatusNoContent ||
 		preflight.Header.Get("Access-Control-Allow-Origin") != "https://app.example" ||
 		!strings.Contains(preflight.Header.Get("Access-Control-Allow-Headers"), "If-None-Match") ||
+		!strings.Contains(preflight.Header.Get("Access-Control-Allow-Headers"), "X-Correlation-Id") ||
 		!strings.Contains(preflight.Header.Get("Access-Control-Allow-Methods"), "PATCH") ||
 		preflight.Header.Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("the preflight of an allowed origin: %d %v", preflight.StatusCode, preflight.Header)

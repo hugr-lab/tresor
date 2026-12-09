@@ -123,6 +123,9 @@ string OwnWords(const string &text);
 
 //! A W3C traceparent, or "" when the text is not one: only a well-formed value is carried or sent.
 string ValidTraceparent(const string &text);
+//! A correlation id the protocol lets a client send (specs/055: 1-128 characters of [A-Za-z0-9._:-]), or "" when the
+//! text is not one: only such a value is sent.
+string ValidCorrelationId(const string &text);
 
 } // namespace tresor
 } // namespace duckdb

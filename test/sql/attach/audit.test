@@ -157,6 +157,17 @@ SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|s9|alice|corr-1|00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01|traced||timed
 
+# its correlation id goes too, under a session as for the node (specs/055)
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR corr-1
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|s9|alice|corr-1|00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01|traced||timed
+
 # a malformed trace context is neither sent nor carried
 statement ok
 SET acl_stub_traceparent = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01, 01-evil';
@@ -185,10 +196,11 @@ SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|s9|alice|corr-1||traced||timed
 
-# the log row of a statement under a session names it too
+# the log rows of statements under a session name it too (the trace and the correlation id's lookups)
 query III
 SELECT acl_session, "user", correlation_id FROM duckdb_logs_parsed('tresor') WHERE kind = 'lookup' AND secret = 'traced' AND traceparent IS NOT NULL;
 ----
+s9	alice	corr-1
 s9	alice	corr-1
 
 # a publisher of the session alone (no trace apart from it): the view's markers, as before ACLC 3 (specs/054)
@@ -233,6 +245,17 @@ SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|||corr-2|00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00|traced||timed
 
+# its correlation id goes too, in the shape the protocol allows (specs/055)
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR corr-2
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||corr-2|00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00|traced||timed
+
 # a malformed one is neither sent nor carried here either
 statement ok
 SET acl_stub_traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7';
@@ -247,6 +270,60 @@ SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|||corr-2||traced||timed
 
+# a correlation id of another shape is not sent; the event keeps it, as acl published it
+statement ok
+SET acl_stub_correlation = 'corr 3';
+
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||corr 3||traced||timed
+
+statement ok
+SET acl_stub_correlation = 'cörr-3';
+
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||cörr-3||traced||timed
+
+# 128 characters at most
+statement ok
+SET acl_stub_correlation = 'Ab9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-x';
+
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR Ab9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-x
+
+query I
+SELECT acl_stub_audit_last('lookup') LIKE 'ok||corp|||Ab9%';
+----
+true
+
+statement ok
+SET acl_stub_correlation = 'Ab9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xAb9._:-xx';
+
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup') LIKE 'ok||corp|||Ab9%x||traced||timed';
+----
+true
+
 # nothing published (a statement acl did not decide, or no acl): no trace, as before
 statement ok
 RESET acl_stub_traceparent;
@@ -256,6 +333,16 @@ RESET acl_stub_correlation;
 
 query I
 SELECT tresor_secret_param('traced', 'trace_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||||traced||timed
+
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
 ----
 VARCHAR none
 

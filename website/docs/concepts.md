@@ -188,5 +188,7 @@ When the caller sent no trace, acl makes one, not sampled, so every hop's audit 
 trace id. The events of those calls carry it, and an exporter places tresor's work in the trace of
 the statement that caused it; the events of a login, a logout and acting for sessions carry none.
 tresor also sends the `traceparent` to the service ([protocol, Tracing](./protocol.md#tracing)), so
-a service that traces continues the same trace.
+a service that traces continues the same trace, and the correlation id as `X-Correlation-Id` when it
+is 1 to 128 characters of letters, digits, `.`, `_`, `:` and `-`. An id of another shape (a space, a
+`/`, base64's `+` and `=`) stays on tresor's and acl's events and does not reach the service.
 

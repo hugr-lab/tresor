@@ -125,7 +125,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			w.Header().Add("Vary", "Access-Control-Request-Headers")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, PATCH, DELETE, POST")
 			w.Header().Set("Access-Control-Allow-Headers",
-				"Authorization, Content-Type, Accept, Delegation, If-Match, If-None-Match, traceparent")
+				"Authorization, Content-Type, Accept, Delegation, If-Match, If-None-Match, traceparent, X-Correlation-Id")
 			w.Header().Set("Access-Control-Max-Age", "600")
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -153,7 +153,8 @@ func callerOf(r *http.Request) *auth.Caller {
 	return c
 }
 
-// logged is the request log: method, path, status, subject - never a header or a body.
+// logged is the request log: method, path, status, subject, and the trace ids and correlation id a well-formed
+// traceparent / X-Correlation-Id names - never a header as it came, nor a body.
 func (s *Server) logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: 200}
@@ -165,6 +166,9 @@ func (s *Server) logged(next http.Handler) http.Handler {
 		// the caller's trace (protocol, Tracing): its ids, so the line can be found from the client's trace
 		if traceID, spanID, ok := traceIDs(r.Header.Get("traceparent")); ok {
 			attrs = append(attrs, "trace_id", traceID, "parent_span_id", spanID)
+		}
+		if id, ok := correlationID(r.Header.Get("X-Correlation-Id")); ok {
+			attrs = append(attrs, "correlation_id", id)
 		}
 		s.log.Info("request", attrs...)
 	})
@@ -182,6 +186,22 @@ func traceIDs(header string) (traceID, spanID string, ok bool) {
 		return "", "", false
 	}
 	return parts[1], parts[2], true
+}
+
+// correlationID reads an X-Correlation-Id (protocol, Tracing: 1-128 characters of [A-Za-z0-9._:-]); ok false for
+// anything else, which is then ignored - never logged as it came.
+func correlationID(header string) (string, bool) {
+	if len(header) == 0 || len(header) > 128 {
+		return "", false
+	}
+	for i := 0; i < len(header); i++ {
+		c := header[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' ||
+			c == ':' || c == '-') {
+			return "", false
+		}
+	}
+	return header, true
 }
 
 func lowerHex(text string, size int) bool {
