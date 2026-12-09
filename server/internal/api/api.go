@@ -153,7 +153,8 @@ func callerOf(r *http.Request) *auth.Caller {
 	return c
 }
 
-// logged is the request log: method, path, status, subject - never a header or a body.
+// logged is the request log: method, path, status, subject, and the trace ids and correlation id a well-formed
+// traceparent / X-Correlation-Id names - never a header as it came, nor a body.
 func (s *Server) logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: 200}

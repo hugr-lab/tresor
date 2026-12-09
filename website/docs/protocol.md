@@ -569,6 +569,10 @@ the call (on a duckdb-acl node, the statement's: its `TRACE '<id>'`, or the id i
 value is 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`. tresor sends it only when
 the statement has one of that shape. A request may carry either header, both or neither.
 
+A service of version 1 that does not know the header ignores it, but in a web page a header the
+service's CORS does not allow fails the request at its preflight. A client in a page sends it only to
+a service known to allow it; tresor in a page has no statement to trace and sends neither header.
+
 - A service **MAY** keep it in its audit and its logs, next to the trace id.
 - A service **MUST NOT** trust it for anything but correlation, as `traceparent`: it says nothing
   about who calls or what they may do.

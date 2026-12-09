@@ -25,7 +25,9 @@ without going through acl's audit.
   - A service MUST NOT trust it for anything but correlation.
   - A value of another shape is ignored: never an error, never logged as it came.
   - `traceparent` is unchanged. A request carries either header, both or neither.
-  - The CORS request headers a service allows include it.
+  - The CORS request headers a service allows include it. A service of version 1 ignores an unknown header, but
+    a page's request with one its CORS does not allow fails at the preflight. So a client in a page sends it only
+    to a service known to allow it. tresor in a page has no statement trace and sends neither header.
 - **tresor:** `Caller::Call` sends `ValidCorrelationId(correlation_id)` when it is not empty.
   - The value comes from specs/054's single source: `CurrentTrace().correlation_id`, else the session view's.
   - It is sent for the node and for a session alike.
@@ -56,5 +58,7 @@ without going through acl's audit.
 
 - **Sending the correlation id inside `tracestate` or `baggage`**: the protocol defines neither, and a dedicated
   header is plainer for a service to keep.
-- **Sending any value acl published**: a header is a place for injection and a log for forging. Holding it to a
-  shape costs nothing, since acl's ids and the doors' ids fit it.
+- **Sending any value acl published**: a header is a place for injection and a log for forging. acl keeps any
+  printable byte up to 128 (a space, `/`, `+`, `=`, non-ASCII), and a door copies its client's id as sent. Such an id
+  is not sent: it stays on tresor's and acl's events, which `concepts.md` says. Ids made of letters, digits and `.`,
+  `_`, `:`, `-` (most request ids, UUIDs, acl's `TRACE` examples) go through.

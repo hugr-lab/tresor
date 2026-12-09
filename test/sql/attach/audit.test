@@ -157,6 +157,17 @@ SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|s9|alice|corr-1|00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01|traced||timed
 
+# its correlation id goes too, under a session as for the node (specs/055)
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR corr-1
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|s9|alice|corr-1|00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01|traced||timed
+
 # a malformed trace context is neither sent nor carried
 statement ok
 SET acl_stub_traceparent = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01, 01-evil';
@@ -185,10 +196,11 @@ SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|s9|alice|corr-1||traced||timed
 
-# the log row of a statement under a session names it too
+# the log rows of statements under a session name it too (the trace and the correlation id's lookups)
 query III
 SELECT acl_session, "user", correlation_id FROM duckdb_logs_parsed('tresor') WHERE kind = 'lookup' AND secret = 'traced' AND traceparent IS NOT NULL;
 ----
+s9	alice	corr-1
 s9	alice	corr-1
 
 # a publisher of the session alone (no trace apart from it): the view's markers, as before ACLC 3 (specs/054)
@@ -271,6 +283,19 @@ query I
 SELECT acl_stub_audit_last('lookup');
 ----
 ok||corp|||corr 3||traced||timed
+
+statement ok
+SET acl_stub_correlation = 'cörr-3';
+
+query I
+SELECT tresor_secret_param('traced', 'correlation_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||cörr-3||traced||timed
 
 # 128 characters at most
 statement ok
