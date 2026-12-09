@@ -53,8 +53,20 @@ try {
 	};
 
 	const host = new URL(base).host;
-	const loaded = await run(`LOAD '${base}/web/tresor.duckdb_extension.wasm'`);
-	check(loaded.ok, 'LOAD tresor in DuckDB-wasm', loaded.error);
+	// tresor loaded as @hugr-lab/tresor-web's attachTresor loads it (web/src/repository.ts): its bytes registered under
+	// an object URL's name, then a LOAD of that name. A LOAD by name or http(s) URL also loads httpfs, which on DuckDB
+	// v2.0.1's DuckDB-wasm sometimes never answers (duckdb-wasm#2352); this one does not, and tresor runs on
+	// DuckDB-wasm's own HTTP client without httpfs, as in a page.
+	const file = await page.evaluate(async (url) => {
+		const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+		const name = URL.createObjectURL(new Blob([bytes], { type: 'application/wasm' })) + '#/tresor.duckdb_extension.wasm';
+		await sendToWorkerAsync('register_file', { fileName: name, buffer: bytes });
+		return name;
+	}, `${base}/web/tresor.duckdb_extension.wasm`);
+	const loaded = await run(`LOAD '${file}'`);
+	check(loaded.ok, 'LOAD tresor in DuckDB-wasm, from its bytes as the helper loads it', loaded.error);
+	const httpfs = await value("SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'httpfs'");
+	check(httpfs.ok && httpfs.value === 'false', 'without httpfs, as in a page', httpfs.error || httpfs.value);
 	const version = await value('SELECT tresor_version()');
 	check(version.ok && !!version.value, 'tresor_version()', version.error || version.value);
 	const client = await value("SELECT current_setting('tresor_http_client')");
