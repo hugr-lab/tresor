@@ -150,8 +150,8 @@ paddings each key's source serves, and so which SQL Server versions' backups.
 
 #### For an extension
 
-What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0, the release tresor pins: the contract
-`SCMP`, version 1):
+What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0 and later; tresor pins v0.18.0: the
+contract `SCMP`, version 1):
 
 - **Finding the secret.** `GetSecretByName(name, 'corp')`, or a lookup by path, finds nothing - no error - for a
   secret that is not there or that the caller may see but not use, and in a service that is detached or logged off.

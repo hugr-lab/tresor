@@ -71,4 +71,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [051](051-release-0.2.0/spec.md) | tresor 0.2.0 - computed parameters for every SQL Server backup, SPIFFE, TOKEN_FILE | released |
 | [052](052-repin-v2.0.1/spec.md) | re-pin to DuckDB v2.0.1 - the v2.0 branch's latest release, as community builds | implemented |
 | [053](053-compute-kinds/spec.md) | one kind for each failure of a computed parameter - an interrupt `UNAVAILABLE`, a login that is over `DENIED` | implemented |
-| [054](054-statement-trace/spec.md) | the node's own calls in the statement's trace - acl's published trace for every caller (duckdb-acl spec 204, ACLC 3) | draft |
+| [054](054-statement-trace/spec.md) | the node's own calls in the statement's trace - acl's published trace for every caller (duckdb-acl spec 204, ACLC 3) | implemented |

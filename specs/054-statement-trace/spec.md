@@ -1,6 +1,6 @@
 # Spec 054: the node's own calls in the statement's trace
 
-- **Status**: draft (waits for duckdb-ext-common's ACLC 3 tag; built and tested against a local copy of the contract)
+- **Status**: implemented (duckdb-ext-common v0.18.0, duckdb-acl #368)
 - **Date**: 2026-12-09
 - **Author**: hugr lab
 - **Asked by**: duckdb-acl spec 204 (accepted by the owner 2026-12-09), and the owner's go-ahead here (2026-12-09)
@@ -49,8 +49,10 @@ affected:
 
 ### Pins
 
-ext-common's `acl_connection.hpp` moves to ACLC 3, a layout change. tresor, duckdb-acl and acl-otel re-pin on the
-same day (hugr-node compares the three headers byte for byte). `ACL_COMMIT` moves to an acl commit at ACLC 3.
+duckdb-ext-common moves to tag `v0.18.0` (a64f13c, its spec 021): `acl_connection.hpp` at ACLC 3, a layout change,
+and `acl_audit.hpp` at ACLA 4, which tresor does not include. `ACL_COMMIT` moves to duckdb-acl #368, which pins the
+same tag. tresor, duckdb-acl and acl-otel re-pin on the same day; hugr-node compares the three headers byte for
+byte.
 
 ## Enforcement & security
 
@@ -82,4 +84,4 @@ same day (hugr-node compares the three headers byte for byte). `ACL_COMMIT` move
 
 ## Follow-ups
 
-- Re-pin ext-common to the ACLC 3 tag, and `ACL_COMMIT` to acl's matching commit, then open the PR.
+- `ACL_COMMIT` names #368's head: move it to the squash commit on acl's main when #368 merges, before this merges.
