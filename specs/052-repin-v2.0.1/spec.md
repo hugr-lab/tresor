@@ -60,8 +60,10 @@ The wasm browser test hung three times in CI (never locally) on its first statem
 job after 6 hours; `test/wasm/shell.mjs` now fails after 5 minutes without an answer and prints the page's log.
 The next run passed.
 
-The cause, found 2026-12-09 (it hung 3 times in 10 locally too): in DuckDB-wasm 2.0.1 any `LOAD` also loads httpfs,
-whose load re-enters itself. `LOAD httpfs` fails with *already registered secret type "s3"*, and another extension's
-`LOAD` - tresor's, or a plain `LOAD inet` - sometimes never answers. Reported as duckdb-wasm#2352. `shell.mjs` loads
-httpfs first and checks it fails so; after that, 12 runs in 12 answered. `web.md` gives a page the same workaround.
-Drop the step with a shell that has the fix (its check fails then).
+The cause, found 2026-12-09 (it hung 3 times in 10 locally too): in DuckDB-wasm on v2.0.1 a `LOAD` by name or http(s)
+URL also loads httpfs, whose load re-enters itself. `LOAD httpfs` fails with *already registered secret type "s3"*,
+and another extension's `LOAD` - tresor's by URL, as the test did, or a plain `LOAD inet` - sometimes never answers.
+Reported as duckdb-wasm#2352. A LOAD of bytes registered under an object URL's name, as `@hugr-lab/tresor-web` loads
+tresor, loads no httpfs: `shell.mjs` now loads tresor that way and checks httpfs stays unloaded, which also tests the
+page's own path (DuckDB-wasm's HTTP client, no httpfs). `web.md` warns a page that loads extensions by name or URL,
+with the workaround: `LOAD httpfs` once first, its error ignored.
