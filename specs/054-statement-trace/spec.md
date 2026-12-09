@@ -50,7 +50,7 @@ affected:
 ### Pins
 
 duckdb-ext-common moves to tag `v0.18.0` (a64f13c, its spec 021): `acl_connection.hpp` at ACLC 3, a layout change,
-and `acl_audit.hpp` at ACLA 4, which tresor does not include. `ACL_COMMIT` moves to duckdb-acl #368, which pins the
+and `acl_audit.hpp` at ACLA 4, which tresor does not include. `ACL_COMMIT` moves to duckdb-acl #368 (70832cd), which pins the
 same tag. tresor, duckdb-acl and acl-otel re-pin on the same day; hugr-node compares the three headers byte for
 byte.
 
@@ -84,7 +84,5 @@ byte.
 
 ## Follow-ups
 
-- Open: acl spec 204 also asks for the correlation id on the wire, an optional `X-Correlation-Id` header (1-128
-  characters of `[A-Za-z0-9._:-]`, never trusted). It is a protocol change, waiting for the owner's decision here.
-  Until then the correlation id goes on tresor's events only, and `protocol.md` defines no other trace header.
-- `ACL_COMMIT` names #368's head: move it to the squash commit on acl's main when #368 merges, before this merges.
+- acl spec 204 also asks for the correlation id on the wire, an optional `X-Correlation-Id` header: specs/055, a
+  separate PR after this one (the owner's decision, 2026-12-09).
