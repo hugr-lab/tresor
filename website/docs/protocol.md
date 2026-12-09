@@ -553,7 +553,8 @@ in the body:
 
 A client may send the W3C Trace Context header `traceparent` (version `00`) with any request. It
 carries the trace of the work that made the call: on a duckdb-acl node, the trace of the statement
-a session ran. tresor sends it only when that statement has one and it is well-formed.
+behind it - a session's, or one the node works for as itself. tresor sends it only when that
+statement has one and it is well-formed.
 
 - A service **SHOULD** continue that trace: its own spans for the request, children of the
   `traceparent`, and its own telemetry (OpenTelemetry) under them. A service that does not trace

@@ -20,11 +20,13 @@
 //   SELECT acl_stub_close('s1', 'client');                     -- the observers' OnSessionClose
 //   SELECT acl_stub_stamp(99);                                 -- the connection state of another contract
 //   SET acl_stub_traceparent = '00-...'; SET acl_stub_correlation = 'c1'; SET acl_stub_user = 'alice';
-//                                                              -- the statement's trace markers and user
+//                                                              -- the statement's trace markers (published with
+//                                                              -- or without a session, ACLC 3) and the user
+//   SET acl_stub_publish_trace = false;                        -- the markers on the session's view alone
 //   SELECT acl_stub_audit_listen();                            -- a sink on tresor's audit contract (specs/011)
 //   SELECT acl_stub_audit_last('lookup');                      -- the last such event, as acl-otel sees it
 //
-// A session is published at each statement's QueryBegin and withdrawn at its QueryEnd, as acl does.
+// A session and a trace are published at each statement's QueryBegin and withdrawn at its QueryEnd, as acl does.
 
 namespace duckdb {
 
@@ -107,18 +109,30 @@ public:
 		if (!state) {
 			return;
 		}
+		state->Withdraw(); // the previous statement's session and trace
+		auto traceparent = Setting(context, "acl_stub_traceparent");
+		auto correlation = Setting(context, "acl_stub_correlation");
 		Value session;
 		if (context.TryGetCurrentSetting(Identifier("acl_stub_session"), session) && !session.IsNull() &&
 		    !session.ToString().empty()) {
 			acl::AclSessionView view;
 			view.session_id = session.ToString();
 			view.door = "stub";
-			view.traceparent = Setting(context, "acl_stub_traceparent");
-			view.correlation_id = Setting(context, "acl_stub_correlation");
+			view.traceparent = traceparent;
+			view.correlation_id = correlation;
 			view.principal.subject = Setting(context, "acl_stub_user");
 			state->Publish(std::move(view));
-		} else {
-			state->Withdraw();
+		}
+		// the statement's trace, a session's or not (ACLC 3, acl spec 204) - unless acl_stub_publish_trace is false:
+		// a publisher of the session alone, whose view's markers are all there is
+		Value publish;
+		auto unpublished = context.TryGetCurrentSetting(Identifier("acl_stub_publish_trace"), publish) &&
+		                   !publish.IsNull() && !BooleanValue::Get(publish);
+		if ((!traceparent.empty() || !correlation.empty()) && !unpublished) {
+			acl::AclStatementTrace trace;
+			trace.traceparent = traceparent;
+			trace.correlation_id = correlation;
+			state->PublishTrace(std::move(trace));
 		}
 	}
 	void QueryEnd(ClientContext &context) override {
@@ -251,10 +265,16 @@ void AclStubExtension::Load(ExtensionLoader &loader) {
 	auto &config = DBConfig::GetConfig(loader.GetDatabaseInstance());
 	config.AddExtensionOption(Identifier("acl_stub_session"), "acl_stub: the session the next statements run under",
 	                          LogicalType::VARCHAR, Value(""), OnSessionSetting);
-	for (auto *name : {"acl_stub_traceparent", "acl_stub_correlation", "acl_stub_user"}) {
-		config.AddExtensionOption(Identifier(name), "acl_stub: a marker of the statements under acl_stub_session",
-		                          LogicalType::VARCHAR, Value(""));
+	// the trace markers are the statement's, under a session or not: setting one starts publishing on the connection
+	for (auto *name : {"acl_stub_traceparent", "acl_stub_correlation"}) {
+		config.AddExtensionOption(Identifier(name), "acl_stub: a trace marker of the next statements",
+		                          LogicalType::VARCHAR, Value(""), OnSessionSetting);
 	}
+	config.AddExtensionOption(Identifier("acl_stub_user"), "acl_stub: the user of acl_stub_session",
+	                          LogicalType::VARCHAR, Value(""));
+	config.AddExtensionOption(Identifier("acl_stub_publish_trace"),
+	                          "acl_stub: publish the statement's trace apart from the session (ACLC 3)",
+	                          LogicalType::BOOLEAN, Value::BOOLEAN(true));
 	auto text = LogicalType::VARCHAR;
 	ScalarFunction listen(Identifier("acl_stub_audit_listen"), {}, LogicalType::BOOLEAN, ListenFun);
 	listen.SetStability(FunctionStability::VOLATILE);
