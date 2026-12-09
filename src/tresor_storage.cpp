@@ -646,14 +646,23 @@ Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context) {
 		return caller;
 	}
 	acl::AclSessionView view;
-	if (!state->Current(view)) {
+	auto under_session = state->Current(view);
+	// the statement's trace (specs/054): acl publishes it for every statement it decided, a session's or not, and on
+	// its own connection for the work it does for one - the node's calls go in the statement's trace too
+	acl::AclStatementTrace trace;
+	if (state->CurrentTrace(trace)) {
+		caller.correlation_id = trace.correlation_id;
+		caller.traceparent = ValidTraceparent(trace.traceparent);
+	} else if (under_session) {
+		caller.correlation_id = view.correlation_id;
+		caller.traceparent = ValidTraceparent(view.traceparent);
+	}
+	if (!under_session) {
 		return caller; // not under an acl session: the node itself
 	}
 	caller.acl_session = view.session_id.empty() ? "?" : view.session_id;
 	caller.user = view.principal.issuer.empty() ? view.principal.subject
 	                                            : "subject:" + view.principal.issuer + "|" + view.principal.subject;
-	caller.correlation_id = view.correlation_id;
-	caller.traceparent = ValidTraceparent(view.traceparent);
 	if (!acting) {
 		caller.refused = storage_name +
 		                 " does not act for duckdb-acl sessions (ATTACH it with ACT_FOR_SESSIONS, or CALL " +

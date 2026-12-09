@@ -191,8 +191,73 @@ SELECT acl_session, "user", correlation_id FROM duckdb_logs_parsed('tresor') WHE
 ----
 s9	alice	corr-1
 
+# a publisher of the session alone (no trace apart from it): the view's markers, as before ACLC 3 (specs/054)
+statement ok
+SET acl_stub_publish_trace = false;
+
+statement ok
+SET acl_stub_traceparent = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+
+query I
+SELECT tresor_secret_param('traced', 'trace_seen');
+----
+VARCHAR 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01
+
+statement ok
+RESET acl_stub_publish_trace;
+
+# --- the node's own work for a statement acl decided (specs/054): in the statement's trace too -------------------
+
 statement ok
 SET acl_stub_session = '';
+
+statement ok
+SET acl_stub_traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00';
+
+statement ok
+SET acl_stub_correlation = 'corr-2';
+
+query I
+SELECT tresor_secret_param('traced', 'trace_seen');
+----
+VARCHAR 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00
+
+# the event is the node's (no session, no user), in the statement's trace
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||corr-2|00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00|traced||timed
+
+# a malformed one is neither sent nor carried here either
+statement ok
+SET acl_stub_traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7';
+
+query I
+SELECT tresor_secret_param('traced', 'trace_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||corr-2||traced||timed
+
+# nothing published (a statement acl did not decide, or no acl): no trace, as before
+statement ok
+RESET acl_stub_traceparent;
+
+statement ok
+RESET acl_stub_correlation;
+
+query I
+SELECT tresor_secret_param('traced', 'trace_seen');
+----
+VARCHAR none
+
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|||||traced||timed
 
 query I
 SELECT acl_stub_close('s9', 'client');
@@ -245,6 +310,32 @@ grant	ok	role:auditors	true
 revoke	ok	role:auditors	true
 drop	ok	NULL	true
 drop	none	NULL	true
+
+# the node's write and grant for a statement acl decided (acl spec 192: a native user's): in its trace (specs/054)
+statement ok
+SET acl_stub_traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00';
+
+statement ok
+CREATE PERSISTENT SECRET traced_one IN adm (TYPE tresor, SCOPE 'tresor:traced.invalid', FLOW 'token', TOKEN 'tok-traced');
+
+statement ok
+CALL adm.grant_secret('traced_one', 'role:auditors', ['use']);
+
+query II
+SELECT kind, traceparent FROM duckdb_logs_parsed('tresor') WHERE service = 'adm' AND target IS DISTINCT FROM 'role:auditors' AND kind IN ('write', 'grant') ORDER BY seq DESC LIMIT 1;
+----
+write	00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00
+
+query I
+SELECT acl_stub_audit_last('grant');
+----
+ok||adm||||00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00|traced_one||timed
+
+statement ok
+RESET acl_stub_traceparent;
+
+statement ok
+DROP PERSISTENT SECRET traced_one FROM adm;
 
 statement ok
 DETACH adm;

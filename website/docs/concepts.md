@@ -181,8 +181,10 @@ places, each off unless you ask for it:
   duckdb-acl node, [acl-otel](https://github.com/hugr-lab/acl-otel) turns the events into
   OpenTelemetry logs, spans and metrics. With no exporter loaded, no event is even composed.
 
-**Traces.** Under an acl session, an event carries the statement's `traceparent` and correlation id,
-as duckdb-acl publishes them. An exporter places tresor's work in the trace of the statement that
-caused it. tresor also sends the `traceparent` to the service ([protocol, Tracing](./protocol.md#tracing)),
+**Traces.** On a duckdb-acl node, an event carries the `traceparent` and correlation id of the
+statement that caused it, as duckdb-acl publishes them: a session's statement, and the node's own
+work for a statement acl decided (writing a user's secret for a `CREATE USER`, say). When the
+caller sent no trace, acl makes one, not sampled, so every hop's audit still shares its trace id.
+An exporter places tresor's work in the trace of the statement that caused it. tresor also sends the `traceparent` to the service ([protocol, Tracing](./protocol.md#tracing)),
 so a service that traces continues the same trace.
 

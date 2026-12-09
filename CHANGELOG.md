@@ -7,6 +7,13 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The node's own calls in the statement's trace** (specs/054, duckdb-acl spec 204): work the node does as itself
+  for a statement duckdb-acl decided - the secret and the grant of a native user's `CREATE USER` - sends the
+  statement's `traceparent` to the service and carries it on tresor's events, as a session's statement already did.
+  Needs duckdb-acl with the `acl_connection` contract 3: tresor and acl move to it together.
+
 ### Changed
 
 - **DuckDB v2.0.1** (specs/052): the pins follow DuckDB's v2.0 branch at its latest release, as the community
