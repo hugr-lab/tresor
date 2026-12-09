@@ -203,6 +203,11 @@ SELECT tresor_secret_param('traced', 'trace_seen');
 ----
 VARCHAR 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01
 
+query I
+SELECT acl_stub_audit_last('lookup');
+----
+ok||corp|s9|alice|corr-1|00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01|traced||timed
+
 statement ok
 RESET acl_stub_publish_trace;
 
@@ -311,7 +316,13 @@ revoke	ok	role:auditors	true
 drop	ok	NULL	true
 drop	none	NULL	true
 
-# the node's write and grant for a statement acl decided (acl spec 192: a native user's): in its trace (specs/054)
+# the node's write and grant for a statement acl decided (acl spec 192: a native user's): in its trace (specs/054);
+# the grant above taken first, so the sink answers this one's
+query I
+SELECT acl_stub_audit_last('grant');
+----
+ok||adm|||||audited_one||timed
+
 statement ok
 SET acl_stub_traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00';
 
@@ -322,7 +333,7 @@ statement ok
 CALL adm.grant_secret('traced_one', 'role:auditors', ['use']);
 
 query II
-SELECT kind, traceparent FROM duckdb_logs_parsed('tresor') WHERE service = 'adm' AND target IS DISTINCT FROM 'role:auditors' AND kind IN ('write', 'grant') ORDER BY seq DESC LIMIT 1;
+SELECT kind, traceparent FROM duckdb_logs_parsed('tresor') WHERE service = 'adm' AND kind = 'write' ORDER BY seq DESC LIMIT 1;
 ----
 write	00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00
 
@@ -355,6 +366,7 @@ DETACH me;
 # nothing tresor logged carries a credential: the client secret, the session's token, a grant id
 query I
 SELECT count(*) FROM duckdb_logs WHERE type = 'tresor'
-  AND (message LIKE '%s3cr3t%' OR message LIKE '%node-token%' OR message LIKE '%dg-%' OR message LIKE '%tok-audited%');
+  AND (message LIKE '%s3cr3t%' OR message LIKE '%node-token%' OR message LIKE '%dg-%' OR message LIKE '%tok-audited%'
+       OR message LIKE '%tok-traced%');
 ----
 0

@@ -40,10 +40,10 @@ affected:
   - acl mints with flags `00`, so acl-otel's tresor lane makes no span of one (an unsampled trace is a record only);
   - the log record keeps the trace id, which is the join;
   - acl's own event carries `minted` for the same trace id.
-- Left as they were: calls made outside a statement, which have no trace to take:
-  - the ATTACH login and the DETACH logout;
-  - `act_for_sessions`;
-  - the actor's grant exchange.
+- Left as they were: what does not go through `CallerFor` carries no trace, even inside a traced statement:
+  - the ATTACH login and the list it fetches, and the DETACH logout;
+  - `act_for_sessions` (its refusal event keeps the correlation id, as before);
+  - the actor's grant exchange and its `session_grant` events.
 - The protocol is unchanged (`traceparent` on any request). Its Tracing section now says the trace may be of the
   node's own work.
 
@@ -84,4 +84,7 @@ byte.
 
 ## Follow-ups
 
+- Open: acl spec 204 also asks for the correlation id on the wire, an optional `X-Correlation-Id` header (1-128
+  characters of `[A-Za-z0-9._:-]`, never trusted). It is a protocol change, waiting for the owner's decision here.
+  Until then the correlation id goes on tresor's events only, and `protocol.md` defines no other trace header.
 - `ACL_COMMIT` names #368's head: move it to the squash commit on acl's main when #368 merges, before this merges.
