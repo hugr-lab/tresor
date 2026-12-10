@@ -50,7 +50,7 @@ Two kinds of callers, and one rule each:
   some secret types only (a duckdb-acl node that keeps its users' secrets, of type `acl_user`).
   `corp.whoami()` then shows those types in `can_create`. Such an administrator writes and deletes
   secrets of its types, and grants nothing. A service may also give `use` by rules of its own
-  (tresor-server: `use` on a secret type). Such `use` shows in `corp.secrets()`'s `permissions`, never
+  (tresor-server 0.10.0: `use` on a secret type). Such `use` shows in `corp.secrets()`'s `permissions`, never
   in `corp.grants(…)`.
 
 Nobody but an administrator can put a secret where your lookups find it, so nobody can plant one on

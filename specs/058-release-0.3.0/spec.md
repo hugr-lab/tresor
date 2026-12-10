@@ -18,7 +18,8 @@ What 0.3.0 carries since 0.2.0:
 
 A minor version: these are features, specs/056 changes what a session's statement reads on an acl node, and
 specs/057 removes `permissions.create`'s list of name patterns. The protocol stays **version 1**: the additions are
-optional (`X-Correlation-Id`, `{"types": [...]}`), as protocol.md's banner allows.
+optional (`X-Correlation-Id`, `{"types": [...]}`), as protocol.md's banner allows, and the removed form changes
+nothing anyone sees - no service has sent it since specs/009, and a client of 0.2.0 shows `{"types": [...]}` as `[]`.
 
 On an acl node 0.3.0 needs duckdb-acl on contract 4; contract versions refuse each other. duckdb-acl is not in the
 community repository: it reaches a node built in, with tresor, through hugr-node (main 8e2df95: duckdb-acl 9ca6db9,
@@ -32,18 +33,26 @@ The duckdb-acl session ran hugr-demo on minikube with hugr-platform ab5f774, hug
 - **The demo's own suite**: 78 checks passed.
 - **A session reads with acl's grant alone**: a file-backed view read through the front, served with the node's
   secret on the door's connection (specs/056).
-- **An `acl_user_call` in the user's context**: not shown. The demo's Keycloak does not allow the nodes' clients a
-  standard token exchange, so no delegation grant was obtained, and in the user's context the lookup found no
-  secret. tresor's `session_grant` and `lookup` events report such a refusal, but only to a listener: acl-otel had
-  no endpoint on the demo. Platform configuration; the demo checks `tresor.events{kind=session_grant,outcome=error}`
-  once it has delegation and an OTLP receiver.
-- **A native user signs in at another node**: not shown. hugr-node sets `allow_persistent_secrets = false`, which
-  refuses acl's `CREATE USER`, and with it tresor's `CREATE`/`DROP ... IN corp` and `REFRESH auto` of its dynamic
-  secrets on the node (as getting-started.md says). hugr-node's decision.
+- **A native user signs in at another node**: refused at first - hugr-node set `allow_persistent_secrets = false`,
+  which refuses acl's `CREATE USER`, and with it tresor's `CREATE`/`DROP ... IN corp` and `REFRESH auto` of its
+  dynamic secrets on the node (as getting-started.md says). hugr-node #70 (6dcc695) keeps the switch on and points
+  `secret_directory` under /dev/null, so local_file holds nothing. On a second run with that build, `CREATE USER`
+  wrote the user into tresor, the node read it back through tresor-server's `acl_user` use rule, and the user
+  signed in at a node of another group.
+- **An `acl_user_call` in the user's context**: not shown yet.
+  - First, the demo's Keycloak did not allow the nodes' clients a standard token exchange, so no delegation grant
+    was obtained, and in the user's context the lookup found no secret.
+  - With the exchange allowed, the remaining failure was duckdb-acl's: a client without a cookie gets a session per
+    call, and that session closed while its result still streamed. tresor revoked the session's grant on the close,
+    as it should, before the call ran. The fix is duckdb-acl's and comes to hugr-node with its next re-pin.
+  - tresor's `session_grant` and `lookup` events report such a refusal, but only to a listener: acl-otel had no
+    endpoint on the demo. The demo checks `tresor.events{kind=session_grant,outcome=error}` once it has delegation
+    and an OTLP receiver.
 
-The owner accepted the release with the two not shown: neither failure is in tresor's code. A lookup refused in the
-user's context stays "no secret", not an error (the owner's decision): an error there would fail every file
-lookup inside an `acl_user_call` while delegation is broken, those that need no tresor secret included.
+The owner accepted the release before the user's context is shown end to end: nothing failed in tresor's code. A
+lookup refused in the user's context stays "no secret", not an error (the owner's decision): an error there would
+fail every file lookup inside an `acl_user_call` while delegation is broken, those that need no tresor secret
+included.
 
 ## Steps
 

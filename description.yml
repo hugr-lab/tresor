@@ -15,7 +15,8 @@ extension:
 
 repo:
   github: "hugr-lab/tresor"
-  # v0.2.0 - the commit the tag v0.2.0 points at (a SHA rather than the tag name: a tag can be moved)
+  # v0.2.0's commit until v0.3.0 is tagged; then the commit the tag v0.3.0 points at (a SHA rather than the tag
+  # name: a tag can be moved)
   ref: 4e33888a79841bb7ac4c4c14872b2b7aa8cbe905
 
 docs:
@@ -54,8 +55,9 @@ docs:
 
     **Keys that never leave the service.** Some values are computed by the service, not handed out: for an
     encrypted SQL Server backup (2017 to 2025, EKM keys included), the service unwraps the backup's key with the
-    private key it holds, or in your key vault for an EKM key, and only the unwrapped key comes back. Another extension asks for it through a neutral
-    contract, knowing nothing of tresor; the private key never reaches the laptop.
+    private key it holds, or in your key vault for an EKM key, and only the unwrapped key comes back. Another
+    extension asks for it through a neutral contract, knowing nothing of tresor; the private key never reaches
+    the laptop.
 
     **Inside your own application.** Python, Go, Rust, Java and DuckDB-wasm in the browser: an app that
     already signed its user in hands tresor that same token (`tresor_web_token`) and each renewal - no second
