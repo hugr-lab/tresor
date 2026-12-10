@@ -8,7 +8,9 @@ title: Protocol — duckdb-secrets/1
 :::info Version 1
 This is version 1 of `duckdb-secrets`, normative since tresor 0.1.0 (2026-10-22). An addition that
 a client or a service may ignore - an optional field, an optional resource a service advertises in
-its discovery - keeps the version; any other change is a new version.
+its discovery - keeps the version; any other change is a new version. One change kept it: under a
+[delegation grant](#delegation) `use` is the user's own since tresor 0.3.0 (specs/059), no longer
+the server's - a rule of the optional delegation only, between a duckdb-acl node and its service.
 :::
 
 A **secrets service** is any HTTPS server that implements this page. How it stores secrets, how it
@@ -293,8 +295,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   a service caps each operation lower (`unwrap`: 512 bytes).
 - **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
   `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
-- **Permission.** Requires `use`, as a material read. Under a delegation grant: the server's own
-  grants, the result made for the grant's user ([Delegation](#delegation)). A secret the caller
+- **Permission.** Requires `use`, as a material read. Under a delegation grant: the grant's user's
+  own, the result made for that user ([Delegation](#delegation)). A secret the caller
   cannot see is `404`, as every read; an `operation` the param does not name (an operation is lower
   case; another spelling is another operation), and a `param` whose value in the secret is not the reference
   `mint+<operation>://…` to the request's `operation` is `404 not_found` too (a client never sends
@@ -513,16 +515,17 @@ secret: it takes no part in a secret lookup, and a client reads it only by name.
   - Optional both ways: a client that does not know the field ignores it, and a service that does not
     send it is complete.
 - **`use` comes only from a grant**, as for a secret. Under a delegation grant, a server reads with
-  its own grants, and passes management on for administrators only.
+  the user's own grants, and passes management on for administrators only.
 
 ## Delegation
 
 Optional (`capabilities.delegation`). A **server** that serves users (a duckdb-acl node, a data
 platform) acts for them through a **delegation grant**. A grant proves "this request is for user X's
-session". It does not add the user's rights to the server's:
-- **`use` is the server's own.** The user gets exactly what an administrator granted the server (its
-  grants, and the service's rules that name its principals), for the statements the server runs for
-  them, and nothing more.
+session". The server adds none of its own rights to the user's:
+- **`use` is the user's own.** The user gets exactly what an administrator granted them (their
+  grants, and the service's rules that name their principals), as with their own login, for the
+  statements the server runs for them. Nothing granted to the server passes to its users, and the
+  service passes `use` only through a server it lets act for users ([Actors](#actors)).
 - **Management passes through a server only for an administrator.** The user must hold an
   administrative role themselves, and the service's policy must let this server pass that verb on. A
   scoped administrator's management passes on the same way, within its types. This is how an
@@ -530,11 +533,14 @@ session". It does not add the user's rights to the server's:
 - Material that depends on the caller ([dynamic secrets](#dynamic-secrets): a token minted for
   them, a claim of their token) is made for the grant's **user**, never for the server.
 
+A grant lets its server use, until it ends, what its user may use: a service lets act only servers it trusts with
+that, caps a grant's `ttl`, and the server revokes it when the session ends (below).
+
 Non-normative: a server MAY also serve a user's statement with its own identity, and no grant, where its own policy
-is the gate. The service then sees the server, and material that depends on the caller is made for the server.
-tresor on a duckdb-acl node uses a grant only for management and for the calls acl marks the user's context, and
-reads everything else as the node. The statement's trace ([Tracing](#tracing)) still joins the service's log to the
-server's audit.
+is the gate. The service then sees the server: its grants apply, and material that depends on the caller is made for
+the server. tresor on a duckdb-acl node uses a grant only for management and for the calls acl marks the user's
+context (the user's own secrets there), and reads everything else as the node. The statement's trace
+([Tracing](#tracing)) still joins the service's log to the server's audit.
 
 ### Actors
 
@@ -570,7 +576,7 @@ in the body:
 - **Using it.** From then on the server calls with its own token **and** `Delegation: <id>`. The
   service applies the rules above and audits both identities. `whoami` answers the user, with
   `actor` set to the server's `client:` principal, and `permissions.create` is what the user may
-  create *through this server*. `GET /v1/secrets` lists what the server may use, plus, for an
+  create *through this server*. `GET /v1/secrets` lists what the user may use, plus, for an
   administrator, what they may manage through it.
 - **Binding.** A grant is bound to its actor. Presented with another caller's token it is refused
   with `401 unauthenticated`: a stolen grant alone is useless.

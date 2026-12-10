@@ -306,13 +306,14 @@ func (s *Server) isAdmin(c *auth.Caller) bool {
 
 // verbs is what the caller may do with sec (specs/009): `use` when a grant names one of its roles or groups,
 // and the management verbs for an admin (an admin role implies no `use`). Under a delegation grant `use` is
-// the ACTOR's (a user gets nothing beyond what the server was granted), and a management verb passes only
-// for a user who is an admin, when the actor policy lists it - administration through a duckdb-acl node.
+// the USER's own, through an actor the policy lets pass it (specs/059: nothing of the server's), and a
+// management verb passes only for a user who is an admin, when the actor policy lists it - administration
+// through a duckdb-acl node.
 func (s *Server) verbs(c *auth.Caller, sec *store.Secret) []string {
 	out := []string{} // a list, never null
 	if c.Actor != "" {
 		allowed := s.actorVerbs(c.Actor, c.ActorIssuer)
-		if slices.Contains(allowed, "use") && usable(sec, c.ActorPrincipals) {
+		if slices.Contains(allowed, "use") && usable(sec, c.Principals) {
 			out = append(out, "use")
 		}
 		// administration through a server: the user's own admin role, and the verbs the policy lets it pass on

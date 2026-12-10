@@ -137,8 +137,8 @@ pointers, braces always, short comments. 2.0 API drift to expect: `ScalarFunctio
 - **Admins manage, roles use** (specs/009): only administrators create secrets and grant `use`, to
   roles and groups; an admin role implies no `use`. An administrator may be scoped by secret type, never by
   name, and then grants nothing; a service may give `use` by its own rules, which are not grants (specs/057:
-  `permissions.create` `{"types": [...]}`). **Under a delegation grant** a server uses its own
-  grants for the user's statement (never its bare identity), and passes management on only for a user
+  `permissions.create` `{"types": [...]}`). **Under a delegation grant** the user's own grants apply
+  (specs/059: never the server's, never its bare identity), and management passes on only for a user
   who is an admin, as the service's policy allows. On a duckdb-acl node (specs/056) the grant serves
   management and the lookups of acl's user context (`user_context`, ACLC 4) in a catalog acting for sessions;
   every other lookup of a session's statement is the node's, gated by acl.

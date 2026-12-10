@@ -1,6 +1,7 @@
 # Spec 056: delegation only in the user's context - the node's secrets on every other connection (acl spec 207, ACLC 4)
 
-- **Status**: implemented - duckdb-ext-common v0.19.0 (ACLC 4); merges with duckdb-acl #374 the same day
+- **Status**: implemented - duckdb-ext-common v0.19.0 (ACLC 4); merges with duckdb-acl #374 the same day. Amended by
+  059: through the grant the service applies the user's own `use`, no longer the node's
 - **Date**: 2026-12-10
 - **Author**: hugr lab
 - **Asked by**: duckdb-acl spec 207 (calls in the user's context). The owner, here, 2026-12-10: the user's secrets

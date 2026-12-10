@@ -2,9 +2,10 @@ package api
 
 // Delegation (specs/007, specs/009, protocol *Delegation*): a server allowed to act for users (the actor
 // policy) exchanges a user's token for a grant and then calls with its own token plus the grant. A grant
-// proves "this request is for user X's session". `use` is the ACTOR's own - the user gets nothing beyond what
-// an admin granted the server; management passes through only for a user who is an admin, and only the
-// verbs the actor policy lists (administration through a duckdb-acl node).
+// proves "this request is for user X's session". `use` is the USER's own (tresor specs/059) - what an admin
+// granted the user, nothing of the server's, and only through an actor the policy lets pass `use`; management
+// passes through only for a user who is an admin, and only the verbs the actor policy lists (administration
+// through a duckdb-acl node).
 
 import (
 	"crypto/rand"
@@ -139,9 +140,8 @@ func (s *Server) actorAllowed(client, issuer string) bool {
 	return len(s.actorVerbs(client, issuer)) > 0
 }
 
-// delegated resolves the Delegation header: the effective caller - the user's identity, with Actor set and
-// the actor's own principals for every permission check - or an error that is always unauthenticated to the
-// client: a grant presented by anyone but its actor is no grant.
+// delegated resolves the Delegation header: the effective caller - the user's identity, with Actor set - or an
+// error that is always unauthenticated to the client: a grant presented by anyone but its actor is no grant.
 func (s *Server) delegated(r *http.Request, actor *auth.Caller) (*auth.Caller, *grant, error) {
 	id := strings.TrimSpace(r.Header.Get("Delegation"))
 	gr := s.grants.get(id, s.now())
@@ -155,7 +155,6 @@ func (s *Server) delegated(r *http.Request, actor *auth.Caller) (*auth.Caller, *
 	user.Principals = slices.Clone(gr.user.Principals)
 	user.Actor = gr.actorClient
 	user.ActorIssuer = gr.actorIssuer
-	user.ActorPrincipals = slices.Clone(actor.Principals)
 	user.ExpiresAt = gr.expires
 	return &user, gr, nil
 }

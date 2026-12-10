@@ -21,9 +21,10 @@ a sqllogictest can only steer the fake through what it attaches:
     broken     logs in and lists its secrets, but every material fetch answers 503: a lookup that picks
                one of them fails closed, and nothing else is disturbed
     nolist     logs in, but its secrets list answers 503: nothing to attach
-    acting     the actor's service (specs/008, 009): the node's secrets (node_lake, shared_lake, and stats, whose
-               comment counts exchanges, grants, revocations and live grants) and delegation grants - under a
-               grant the node's own rights apply, for the grant's user; writes under a grant are refused
+    acting     the actor's service (specs/008, 009): its secrets (node_lake, shared_lake, and stats, whose
+               comment counts exchanges, grants, revocations and live grants) and delegation grants - one listing
+               for the node and every grant alike (whose grants apply is the service's: the user's, specs/059;
+               the client only carries the grant); writes under a grant are refused
     shifty     like acting, but its discovery names another audience ("payroll-api") than the node's token has
     mint       computed params (specs/048): its own secrets (MINT_SECRETS) with an `unwrap` operation computed as a
                known function of the input (no crypto: the client only carries bytes), cache_ttl, and
@@ -1123,7 +1124,8 @@ class Handler(BaseHTTPRequestHandler):
                             "actor": actor, "expires_at": "2030-01-01T00:00:00Z",
                             "permissions": {"create": identity["create"]}})
             return
-        # the node's own secrets - under a grant too (specs/009): a grant acts with the actor's rights, for its user
+        # one listing for the node and its grants alike: the client only carries the grant (whose rights apply is the
+        # service's - the user's own, specs/059 - proven against the reference server, reference_server/actor.test)
         with LOCK:
             stats = "exchanges %d refresh-asked %d grants %d revoked %d live %d" % (
                 STATS["exchanges"], STATS["refresh_asked"], STATS["grants"], STATS["revoked"], len(GRANTS))

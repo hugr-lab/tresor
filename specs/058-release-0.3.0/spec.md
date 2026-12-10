@@ -11,6 +11,7 @@ What 0.3.0 carries since 0.2.0:
 - on a duckdb-acl node, a session's lookups are the node's except in acl's user context (specs/056, `acl_connection`
   contract 4, duckdb-ext-common v0.19.0);
 - administrators scoped by secret type, and `use` a service gives by its own rules (specs/057);
+- under a delegation grant, `use` is the user's own, never the server's (specs/059, the protocol's Delegation);
 - `X-Correlation-Id` (specs/055);
 - the node's own calls in the statement's trace (specs/054);
 - a computed parameter's failure kinds (specs/053);
@@ -39,20 +40,25 @@ The duckdb-acl session ran hugr-demo on minikube with hugr-platform ab5f774, hug
   `secret_directory` under /dev/null, so local_file holds nothing. On a second run with that build, `CREATE USER`
   wrote the user into tresor, the node read it back through tresor-server's `acl_user` use rule, and the user
   signed in at a node of another group.
-- **An `acl_user_call` in the user's context**: not shown yet.
+- **An `acl_user_call` in the user's context**: not shown yet - and it showed specs/059.
   - First, the demo's Keycloak did not allow the nodes' clients a standard token exchange, so no delegation grant
     was obtained, and in the user's context the lookup found no secret.
   - With the exchange allowed, the remaining failure was duckdb-acl's: a client without a cookie gets a session per
     call, and that session closed while its result still streamed. tresor revoked the session's grant on the close,
     as it should, before the call ran. The fix is duckdb-acl's and comes to hugr-node with its next re-pin.
+  - With duckdb-acl's fix (hugr-node f530acb, acl c231e63) and the exchange allowed (hugr-platform 0b55b4a), the
+    call ran in the user's context through the grant - and read with the node's secret. tresor-server judged the
+    delegated read by the node's roles, as protocol.md's Delegation then said ("`use` is the server's own"). The
+    owner chose the user's own grants instead: specs/059, in this release.
   - tresor's `session_grant` and `lookup` events report such a refusal, but only to a listener: acl-otel had no
     endpoint on the demo. The demo checks `tresor.events{kind=session_grant,outcome=error}` once it has delegation
     and an OTLP receiver.
 
-The owner accepted the release before the user's context is shown end to end: nothing failed in tresor's code. A
-lookup refused in the user's context stays "no secret", not an error (the owner's decision): an error there would
-fail every file lookup inside an `acl_user_call` while delegation is broken, those that need no tresor secret
-included.
+After the first run the owner accepted the release with the native user's sign-in and the user's context not yet
+shown: nothing failed in tresor's code. Whether the tag waits for tresor-server's side of specs/059 and a run that
+shows the user's context end to end is the owner's call. A lookup refused in the user's context stays "no secret", not
+an error (the owner's decision): an error there would fail every file lookup inside an `acl_user_call` while
+delegation is broken, those that need no tresor secret included.
 
 ## Steps
 

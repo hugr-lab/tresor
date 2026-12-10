@@ -95,6 +95,7 @@ func TestMintedUnderGrant(t *testing.T) {
 	node := f.idp.Service(t, "duckdb-secrets", "node", "nodes")
 	f.do("PUT", "/v1/secrets/echo", f.admin, mintedSecret)
 	f.do("PUT", "/v1/secrets/echo/grants/n", f.admin, `{"principal":"role:nodes","verbs":["use"]}`)
+	f.do("PUT", "/v1/secrets/echo/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
 	g, r := f.grantFor(node, f.alice)
 	if g == "" {
 		t.Fatalf("exchange: %d %s", r.status, r.body)
@@ -108,6 +109,11 @@ func TestMintedUnderGrant(t *testing.T) {
 	}
 	if c := claimsOf(t, bearer); c["sub"] != "alice-id" || c["aud"] != "echo-api" {
 		t.Fatalf("the grant's user's token, never the node's: %v", c)
+	}
+	// use is the user's own (specs/059): carol holds no role, so the node's use does not pass to her
+	carolGrant, _ := f.grantFor(node, f.carol)
+	if _, _, r := f.mintedMaterial(node, "Delegation", carolGrant); r.status != 404 {
+		t.Fatalf("carol through the node: %d %s", r.status, r.body)
 	}
 	// the node itself holds use too, and reads it as itself: its own token
 	own, _, _ := f.mintedMaterial(node)
@@ -131,16 +137,16 @@ func TestMintedUnderGrant(t *testing.T) {
 		t.Fatalf("and it stays said: %d %s", r.status, r.body)
 	}
 	f.srv.now = time.Now
-	// a secret the node was granted after the grant was made: minted lazily from the grant's subject token
+	// a secret the user was granted after the grant was made: minted lazily from the grant's subject token
 	// while it lives (an outage at the exchange heals the same way); after it, a new session mints it
 	f.do("PUT", "/v1/secrets/later", f.admin, strings.Replace(mintedSecret, "echo-api", "later-api", 1))
-	f.do("PUT", "/v1/secrets/later/grants/n", f.admin, `{"principal":"role:nodes","verbs":["use"]}`)
+	f.do("PUT", "/v1/secrets/later/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
 	if r := f.do("GET", "/v1/secrets/later", node, "", "Delegation", g); r.status != 200 ||
 		claimsOf(t, r.json(t)["params"].(map[string]any)["bearer_token"].(string))["sub"] != "alice-id" {
 		t.Fatalf("a secret newer than the grant, while its subject token lives: %d %s", r.status, r.body)
 	}
 	f.do("PUT", "/v1/secrets/later2", f.admin, strings.Replace(mintedSecret, "echo-api", "later2-api", 1))
-	f.do("PUT", "/v1/secrets/later2/grants/n", f.admin, `{"principal":"role:nodes","verbs":["use"]}`)
+	f.do("PUT", "/v1/secrets/later2/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
 	f.srv.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
 	if r := f.do("GET", "/v1/secrets/later2", node, "", "Delegation", g); r.status != 403 ||
 		r.problemType(t) != "mint_refused" || !strings.Contains(string(r.body), "a new session mints it") {

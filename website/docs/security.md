@@ -30,10 +30,11 @@ things beyond roles:
 
 ## What a server must never do
 
-A server acting for users **never adds its own authority** to a user's request beyond what an
-administrator granted it. Every call it makes in a user's name carries the user's delegation
-grant. The service answers with the server's own grants for the user's statement, and passes
-management through only for a user who is an administrator, where its policy allows.
+A server acting for users **never adds its own authority** to a user's request. Every call it makes
+in a user's name carries the user's delegation grant. The service answers with the user's own grants,
+as for their own login, never the server's (specs/059), and passes management through only for a
+user who is an administrator, where its policy allows. A grant lets the server use what its user may
+until the session ends, so a service lets act only servers it trusts with that.
 
 On a duckdb-acl node, tresor decides per statement, by what acl publishes on its connection (specs/056):
 - **Management in a session's statement goes through the session's grant, or is refused.** This covers writes,

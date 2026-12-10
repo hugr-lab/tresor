@@ -135,8 +135,9 @@ When a user's acl session opens, tresor:
    - `corp.whoami()`, which answers the user, with `actor` = the node;
    - an administrator's management;
    - and the lookups of a **call in the user's context**: an `acl_user_call` an administrator wrote into a virtual
-     object, or a reader granted `AS USER` (duckdb-acl spec 207). There the node's secrets are served for the
-     user's statement, and what the service makes for its caller is made for the user.
+     object, or a reader granted `AS USER` (duckdb-acl spec 207). There the user's own secrets are served, as
+     with their own login, never the node's (specs/059), and what the service makes for its caller is made for
+     the user.
 4. revokes the grant when the session ends.
 
 Every other lookup of a session's statement is the node's, as for any client (specs/056). That includes a door's

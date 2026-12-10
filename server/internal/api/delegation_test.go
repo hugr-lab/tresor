@@ -53,36 +53,44 @@ func TestDelegation(t *testing.T) {
 	}
 	carolGrant, _ := f.grantFor(node, f.carol)
 
-	// under a grant the node's own rights apply (specs/009): what the node was granted, for any of its users
-	for name, g := range map[string]string{"alice": aliceGrant, "carol": carolGrant} {
-		if m := f.do("GET", "/v1/secrets/lake", node, "", "Delegation", g); m.status != 200 || m.json(t)["params"] == nil {
-			t.Fatalf("%s through the node: %d %s", name, m.status, m.body)
-		}
-	}
-	// ... and nothing more: a secret alice uses herself is not the node's, not through her grant either
+	// under a grant the user's own rights apply (tresor specs/059): what an administrator granted the user,
+	// never what the node was granted
 	if r := f.do("GET", "/v1/secrets/analysts_only", f.alice, ""); r.status != 200 {
 		t.Fatalf("alice alone: %d", r.status)
 	}
-	if r := f.do("GET", "/v1/secrets/analysts_only", node, "", "Delegation", aliceGrant); r.status != 404 {
-		t.Fatalf("alice's own through the node: %d", r.status)
+	if m := f.do("GET", "/v1/secrets/analysts_only", node, "", "Delegation", aliceGrant); m.status != 200 ||
+		m.json(t)["params"] == nil {
+		t.Fatalf("alice's own through the node: %d %s", m.status, m.body)
+	}
+	for name, g := range map[string]string{"alice": aliceGrant, "carol": carolGrant} {
+		if r := f.do("GET", "/v1/secrets/lake", node, "", "Delegation", g); r.status != 404 {
+			t.Fatalf("the node's own for %s through the node: %d", name, r.status)
+		}
+	}
+	// carol holds no role: nothing through the node, the node's own included
+	if r := f.do("GET", "/v1/secrets/analysts_only", node, "", "Delegation", carolGrant); r.status != 404 {
+		t.Fatalf("alice's for carol through the node: %d", r.status)
 	}
 	// a grant presented by another actor is no grant
 	if r := f.do("GET", "/v1/secrets/lake", other, "", "Delegation", aliceGrant); r.status != 401 {
 		t.Fatalf("a stolen grant: %d", r.status)
 	}
 
-	// whoami and the listing under the grant: the user, with the actor named; the node's secrets
+	// whoami and the listing under the grant: the user, with the actor named; the user's secrets
 	w := f.do("GET", "/v1/whoami", node, "", "Delegation", aliceGrant).json(t)
 	if w["subject"] != "alice-id" || w["actor"] != "client:node" || w["permissions"].(map[string]any)["create"] != false {
 		t.Fatalf("whoami: %v", w)
 	}
 	var list []map[string]any
 	_ = json.Unmarshal(f.do("GET", "/v1/secrets", node, "", "Delegation", aliceGrant).body, &list)
-	if len(list) != 1 || list[0]["name"] != "lake" || list[0]["permissions"].([]any)[0] != "use" {
+	if len(list) != 1 || list[0]["name"] != "analysts_only" || list[0]["permissions"].([]any)[0] != "use" {
 		t.Fatalf("listing: %v", list)
 	}
 
-	// nothing is managed through a server that may not pass it on - not even for an admin
+	// nothing is managed through a server that may not pass it on - not even for an admin. The secret is one both
+	// users may use, so the refusal is the actor policy's, not an invisible secret's 404
+	f.do("PUT", "/v1/secrets/lake/grants/a", f.etl, `{"principal":"role:analysts","verbs":["use"]}`)
+	f.do("PUT", "/v1/secrets/lake/grants/adm", f.etl, `{"principal":"role:secrets_admin","verbs":["use"]}`)
 	adminGrant, _ := f.grantFor(node, f.admin)
 	for _, g := range []string{aliceGrant, adminGrant} {
 		for _, probe := range [][3]string{
