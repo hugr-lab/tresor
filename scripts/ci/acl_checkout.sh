@@ -6,7 +6,7 @@
 #
 #   scripts/ci/acl_checkout.sh <dir>
 set -euo pipefail
-ACL_COMMIT=f05cb254152e7de91e00398ab932bd7d852e83a0 # duckdb-acl #374 (spec 207): ext-common v0.19.0 (ACLC 4) - its squash commit before tresor 056 merges
+ACL_COMMIT=659d8fc8ba122b238a3b1c18fb6402cb3ffcebac # duckdb-acl #374 (spec 207): ext-common v0.19.0 (ACLC 4)
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 dest="${1:?usage: acl_checkout.sh <dir>}"
 
