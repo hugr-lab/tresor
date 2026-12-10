@@ -7,15 +7,19 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+For DuckDB v2.0.1. On a duckdb-acl node it needs duckdb-acl with the `acl_connection` contract 4 (duckdb-ext-common
+v0.19.0). tresor-server serves type-scoped administrators, use-by-type rules and `X-Correlation-Id` from 0.10.0.
+
 ### Added
 
 - **The node's own calls in the statement's trace** (specs/054, duckdb-acl spec 204): work the node does as itself
   for a statement duckdb-acl decided - the secret and the grant of a native user's `CREATE USER` - sends the
   statement's `traceparent` to the service and carries it on tresor's events, as a session's statement already did.
-  Needs duckdb-acl with the `acl_connection` contract 3: tresor and acl move to it together.
 - **`X-Correlation-Id`** (specs/055, the protocol's Tracing): the statement's correlation id goes to the service, with
-  or without a `traceparent`, when it is 1-128 characters of `[A-Za-z0-9._:-]`. A service may keep it in its audit and never
-  trusts it. The reference server allows it in CORS and logs it.
+  or without a `traceparent`, when it is 1-128 characters of `[A-Za-z0-9._:-]`. A service may keep it in its audit
+  and never trusts it. The reference server allows it in CORS and logs it.
 - **Administrators scoped by secret type** (specs/057, the protocol's Permissions):
   - A service may make an administrator one of some secret types only. It creates, replaces, annotates and deletes
     secrets of those types, and grants nothing.
@@ -25,11 +29,6 @@ All notable changes to tresor are documented here. The format follows
   - A service may give `use` by rules of its own (tresor-server: `use` on a secret type). The rule holds for every
     secret of the type, shows in a descriptor's `permissions`, and is not a grant.
   - Conformance files for a service with scoped administrators, gated on `TRESOR_SCOPED_ADMIN_*`.
-
-### Removed
-
-- **`permissions.create` as a list of name patterns** (specs/057): it was left from the protocol's first draft, and
-  no service sends it since specs/009. `can_create` shows such a list as `[]`.
 
 ### Changed
 
@@ -46,10 +45,14 @@ All notable changes to tresor are documented here. The format follows
     serves the node's secrets there, gated by acl's function categories, as the node's secrets already were for
     users with a grant.
   - Needs duckdb-ext-common v0.19.0. tresor, duckdb-acl and acl-otel move to it together.
-
 - **DuckDB v2.0.1** (specs/052): the pins follow DuckDB's v2.0 branch at its latest release, as the community
   repository builds - duckdb 8d78114, extension-ci-tools `v2.0-cyanoptera`, the test-only extensions at 2.0.1's
   commits. duckdb-acl, acl-otel and hugr-node move to it with tresor (one DuckDB in a server).
+
+### Removed
+
+- **`permissions.create` as a list of name patterns** (specs/057): it was left from the protocol's first draft, and
+  no service sends it since specs/009. `can_create` shows such a list as `[]`.
 
 ### Fixed
 
@@ -221,7 +224,8 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hugr-lab/tresor/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hugr-lab/tresor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hugr-lab/tresor/releases/tag/v0.1.0

@@ -6,7 +6,7 @@
 #
 #   scripts/ci/acl_checkout.sh <dir>
 set -euo pipefail
-ACL_COMMIT=659d8fc8ba122b238a3b1c18fb6402cb3ffcebac # duckdb-acl #374 (spec 207): ext-common v0.19.0 (ACLC 4)
+ACL_COMMIT=9ca6db99c3c58f7d3ad27e7bf5477990772f61ab # duckdb-acl #376 (spec 208), as hugr-node ships it (ACLC 4)
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 dest="${1:?usage: acl_checkout.sh <dir>}"
 
