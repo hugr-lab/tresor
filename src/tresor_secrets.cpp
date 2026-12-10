@@ -78,7 +78,7 @@ void SecretsScan(ClientContext &context, TableFunctionInput &data, DataChunk &ou
 	if (!state.fetched) {
 		auto &storage = data.bind_data->Cast<SecretsBindData>().storage;
 		// always the service's current state, as the caller sees it (a duckdb-acl session: its user)
-		state.rows = storage.Refresh(storage.CallerFor(&context));
+		state.rows = storage.Refresh(storage.CallerFor(&context, CallerPurpose::MANAGE));
 		state.fetched = true;
 	}
 	idx_t count = 0;

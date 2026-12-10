@@ -93,9 +93,10 @@ ATTACH 'quack:corp.duck' AS remote (TYPE quack);   -- its secret comes from corp
 An administrator stores such a secret with a parameter the service generates on every read, a
 token for the downstream audience (the reference server and tresor-server write it
 `mint+exchange://<audience>`, [generated parameters](./reference-server.md#generated-parameters)).
-You then get a fresh token of **your own** for it, minted by the identity provider. Through a node
-acting for your session, you still get a token of your own, never the node's. tresor caches it until
-shortly before it expires.
+You then get a fresh token of **your own** for it, minted by the identity provider. Through a duckdb-acl
+node acting for your session, you get a token of your own in a call acl runs in your context
+(`acl_user_call`, a reader granted `AS USER`). Everywhere else the node reads with its own secrets, and
+the token is the node's (specs/056). tresor caches it until shortly before it expires.
 
 ### On a duckdb-acl node
 
@@ -129,15 +130,23 @@ CALL corp.act_for_sessions();   -- the options below, in lowercase: exchange := 
 When a user's acl session opens, tresor:
 1. exchanges the session's token at the identity provider for one meant for the service;
 2. trades that token for a delegation grant;
-3. uses the grant for every statement of the session: secret lookups (the node's secrets, served for
-   the user's statement), `corp.secrets()`, `corp.whoami()` (which answers the user, with `actor` =
-   the node), and an administrator's management;
+3. uses the grant for what the session's statements do in the user's name:
+   - `corp.secrets()`;
+   - `corp.whoami()`, which answers the user, with `actor` = the node;
+   - an administrator's management;
+   - and the lookups of a **call in the user's context**: an `acl_user_call` an administrator wrote into a virtual
+     object, or a reader granted `AS USER` (duckdb-acl spec 207). There the node's secrets are served for the
+     user's statement, and what the service makes for its caller is made for the user.
 4. revokes the grant when the session ends.
 
-A statement under a session never runs with the node's bare identity: always through the session's
-grant, or not at all. If the grant is still pending, lookups wait up to `SESSION_GRANT_WAIT` seconds
-(10 by default). If the exchange or the grant failed, lookups in `corp` find nothing and explicit
-calls fail with the reason.
+Every other lookup of a session's statement is the node's, as for any client (specs/056). That includes a door's
+connection, DuckLake's data files, attached sources, a reader granted the ordinary way, and anything in a catalog
+that does not act for sessions. A user is granted once, in acl. Users of another identity provider, and acl's native
+users, have no grant, yet read what acl lets them read.
+
+What goes through the grant never runs with the node's bare identity: it goes through the grant or not at all. If
+the grant is still pending, it waits up to `SESSION_GRANT_WAIT` seconds (10 by default). If the exchange or the
+grant failed, lookups in the user's context find nothing and explicit calls fail with the reason.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -145,7 +154,7 @@ calls fail with the reason.
 | `EXCHANGE` | `'token_exchange'` | `'token_exchange'` (RFC 8693: Keycloak, Okta, …) or `'on_behalf_of'` (Entra) |
 | `EXCHANGE_SCOPE` | — | the scope asked for; required for `on_behalf_of` (`api://…/.default`) |
 | `EXCHANGE_AUDIENCE` | the discovery's | the audience users' tokens are exchanged for; without it, the discovery's is accepted only if the node's own token carries it |
-| `SESSION_GRANT_WAIT` | `10` | seconds a session's statement waits for its grant |
+| `SESSION_GRANT_WAIT` | `10` | seconds a call through a session's grant waits for it |
 
 The identity provider must allow the node's client to exchange tokens. In Keycloak (standard token
 exchange):

@@ -51,6 +51,10 @@ struct ActorOptions {
 ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const string &scope,
                            const string &exchange_audience, int64_t grant_wait_seconds, const string &service);
 
+//! What a call for a statement does (specs/056): USE serves a secret's material to the statement (a lookup, a
+//! variable, a computed parameter); MANAGE writes, grants, or answers about the caller (whoami, secrets()).
+enum class CallerPurpose { USE, MANAGE };
+
 //! Whom a service call made for a statement goes as: the node, or an acl session through its grant,
 //! or nobody (refused, with the reason). Resolved per statement (TresorSecretStorage::CallerFor).
 struct Caller {
@@ -63,9 +67,12 @@ struct Caller {
 	string traceparent;                // the statement's W3C trace context (well-formed, or empty)
 	std::function<void()> rejected;    // the service refused the grant (401): the session gets nothing more
 	std::function<bool()> interrupted; // the statement was interrupted (ends a wait for a login, specs/025)
+	//! An acl session's statement that uses the node's secrets (specs/056): outside acl's user context, or in a
+	//! catalog that does not act for sessions. It goes as the node; acl_session and user stay, for the audit.
+	bool as_node = false;
 
 	bool IsNode() const {
-		return acl_session.empty();
+		return acl_session.empty() || as_node;
 	}
 	bool Usable() const {
 		return session && refused.empty();

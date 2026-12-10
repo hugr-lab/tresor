@@ -22,7 +22,7 @@ ATTACH prefix works).
   | --- | --- | --- |
   | duckdb | submodule `duckdb/` | tag `v2.0.1` (8d78114), commit = duckdb-acl's (specs/052) |
   | extension-ci-tools | submodule `extension-ci-tools/` | branch `v2.0-cyanoptera` (c551a04), commit = duckdb-acl's |
-  | duckdb-ext-common | submodule `duckdb-ext-common/` | tag `v0.18.0` (keychain/ specs/012, service identities specs/013, the OIDC core's pluggable transport specs/020, its CA bundle specs/030, PKCE on the device flow specs/040, no built-in client in wasm specs/042, a client assertion's type specs/046, `contracts/secret_compute.hpp` specs/048, 050 - tresor provides it (the tag moved before any release to 046e1ed), `acl_connection.hpp` ACLC 3 - the statement's trace, specs/054 (ACLC 2 and 3 refuse each other: tresor, acl and acl-otel move together); `oidc/` unchanged since v0.16.0); `oidc_core.hpp` changed in v0.16.0, so duckdb-acl must take the same tag before hugr-node builds both (its header check compares the shared `oidc/include/*` byte for byte) - acl took it in #293 (670d50f, spec 161) - `acl_checkout.sh` checks the contract stamps match |
+  | duckdb-ext-common | submodule `duckdb-ext-common/` | tag `v0.19.0` (keychain/ specs/012, service identities specs/013, the OIDC core's pluggable transport specs/020, its CA bundle specs/030, PKCE on the device flow specs/040, no built-in client in wasm specs/042, a client assertion's type specs/046, `contracts/secret_compute.hpp` specs/048, 050 - tresor provides it (the tag moved before any release to 046e1ed), `acl_connection.hpp` ACLC 3 - the statement's trace, specs/054, ACLC 4 - `user_context`, specs/056 (versions refuse each other: tresor, acl and acl-otel move together); `oidc/` unchanged since v0.16.0); `oidc_core.hpp` changed in v0.16.0, so duckdb-acl must take the same tag before hugr-node builds both (its header check compares the shared `oidc/include/*` byte for byte) - acl took it in #293 (670d50f, spec 161) - `acl_checkout.sh` checks the contract stamps match |
   | distribution | `.github/workflows/distribution.yml` | `@v2.0-cyanoptera`, `duckdb_version: v2.0.1` |
   | duckdb-acl (tests only) | `ACL_COMMIT` in `scripts/ci/acl_checkout.sh` | a duckdb-acl commit whose duckdb is ours |
 
@@ -139,7 +139,9 @@ pointers, braces always, short comments. 2.0 API drift to expect: `ScalarFunctio
   name, and then grants nothing; a service may give `use` by its own rules, which are not grants (specs/057:
   `permissions.create` `{"types": [...]}`). **Under a delegation grant** a server uses its own
   grants for the user's statement (never its bare identity), and passes management on only for a user
-  who is an admin, as the service's policy allows.
+  who is an admin, as the service's policy allows. On a duckdb-acl node (specs/056) the grant serves
+  management and the lookups of acl's user context (`user_context`, ACLC 4) in a catalog acting for sessions;
+  every other lookup of a session's statement is the node's, gated by acl.
 - **The protocol page is normative**: a change to requests/responses is a change to
   `website/docs/protocol.md`, in the same PR.
 - **Audit**: tresor's own hook (`duckdb-ext-common/contracts/tresor_audit.hpp` on `hooks/`),

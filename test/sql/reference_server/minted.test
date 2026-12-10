@@ -38,7 +38,7 @@ SELECT trim(content) FROM read_text('http://{TRESOR_KC_ECHO}/who');
 ----
 aud=echo-api user=service-account-acl-node
 
-# alice's session: through the grant, a token minted for HER - never the node's
+# alice's session
 query I
 SELECT acl_stub_open('m-1', '{TRESOR_KC_DOOR_TOKEN}', '{TRESOR_KC_ISSUER}', 300);
 ----
@@ -47,10 +47,25 @@ SELECT acl_stub_open('m-1', '{TRESOR_KC_DOOR_TOKEN}', '{TRESOR_KC_ISSUER}', 300)
 statement ok
 SET acl_stub_session = 'm-1';
 
+# outside acl's user context (a door's connection) her statement reads with the node's secrets: the node's own
+# token, as without a session (specs/056 - a federated secret is the node's identity by design)
+query I
+SELECT trim(content) FROM read_text('http://{TRESOR_KC_ECHO}/who');
+----
+aud=echo-api user=service-account-acl-node
+
+# in the user's context (acl spec 207: a call's connection), through the grant: a token minted for HER - never the
+# node's
+statement ok
+SET acl_stub_user_context = true;
+
 query I
 SELECT trim(content) FROM read_text('http://{TRESOR_KC_ECHO}/who');
 ----
 aud=echo-api user=alice
+
+statement ok
+SET acl_stub_user_context = false;
 
 statement ok
 SET acl_stub_session = '';

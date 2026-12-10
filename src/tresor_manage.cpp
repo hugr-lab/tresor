@@ -213,7 +213,7 @@ void ManageScan(ClientContext &context, TableFunctionInput &input, DataChunk &ou
 	auto data = input.bind_data->Cast<ManageBindData>(); // a copy: the name is resolved per call
 	auto &storage = data.storage.get();
 	// the service's own spelling: DuckDB compares names case-insensitively, the service exactly
-	data.caller = storage.CallerFor(&context);
+	data.caller = storage.CallerFor(&context, CallerPurpose::MANAGE);
 	if (!data.variable) {
 		data.name = storage.ServiceName(data.caller, data.name);
 	}

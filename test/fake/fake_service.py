@@ -1144,7 +1144,9 @@ class Handler(BaseHTTPRequestHandler):
             # the trace context this very request came with (specs/011): dynamic, so never served from cache
             "traced": {"type": "http", "scope": ["https://traced.example"], "permissions": ["use"], "dynamic": True,
                        "params": {"trace_seen": self.headers.get("traceparent", "none"),
-                                  "correlation_seen": self.headers.get("X-Correlation-Id", "none")},
+                                  "correlation_seen": self.headers.get("X-Correlation-Id", "none"),
+                                  # whom the read went as (specs/056): the grant's user, or the node itself
+                                  "as_seen": identity["subject"]},
                        "redact_keys": []},
         }
         if realm == "actmint":  # specs/048: computed for the effective user, a value reusable for 60 s

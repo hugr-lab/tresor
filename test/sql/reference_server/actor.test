@@ -70,7 +70,11 @@ SELECT list_contains(roles, 'role:analysts'), list_contains(roles, 'client:acl-n
 ----
 true	false	client:acl-node	alice
 
-# under her grant the node's own rights apply (specs/009): its secret, served for her statement
+# in the user's context (acl spec 207: a call's connection; elsewhere the node's, specs/056) under her grant the
+# node's own rights apply (specs/009): its secret, served for her statement
+statement ok
+SET acl_stub_user_context = true;
+
 query II
 SELECT name, storage FROM which_secret('https://kc-node-lake.example/x', 'http');
 ----
@@ -87,6 +91,9 @@ statement error
 CREATE PERSISTENT SECRET kc_by_alice IN node (TYPE http, SCOPE 'https://x.example', BEARER_TOKEN 'x');
 ----
 you may not create the secret kc_by_alice
+
+statement ok
+SET acl_stub_user_context = false;
 
 statement ok
 SET acl_stub_session = '';

@@ -18,6 +18,9 @@ CREATE SECRET etl (TYPE tresor, SCOPE 'tresor:@HOST@', FLOW 'client_credentials'
 ATTACH 'tresor:@HOST@' AS owner (INSECURE_HTTP true, SECRET etl);
 CREATE OR REPLACE PERSISTENT SECRET acl_lake IN owner (TYPE http, SCOPE 'https://acl-lake.example', BEARER_TOKEN 'x');
 CALL owner.grant_secret('acl_lake', 'role:nodes', ['use']);
+-- a second one only a session's statement looks up: its material is fetched there, not served from the node's cache
+CREATE OR REPLACE PERSISTENT SECRET acl_door_lake IN owner (TYPE http, SCOPE 'https://acl-door-lake.example', BEARER_TOKEN 'y');
+CALL owner.grant_secret('acl_door_lake', 'role:nodes', ['use']);
 
 -- the node's bootstrap (specs/015): tresor attached before acl - its secrets are what acl is installed with
 CREATE SECRET node (TYPE tresor, SCOPE 'tresor:elsewhere', FLOW 'client_credentials', CLIENT_ID 'acl-node',
@@ -43,6 +46,8 @@ ACL ADMIN CREATE VIRTUAL TABLE FUNCTION c.me RETURNS TABLE (subject VARCHAR, act
     AS SELECT subject, actor FROM node.main.whoami();
 ACL ADMIN CREATE VIRTUAL TABLE FUNCTION c.lake RETURNS TABLE (name VARCHAR)
     AS SELECT name FROM which_secret('https://acl-lake.example/x', 'http') WHERE storage = 'node';
+ACL ADMIN CREATE VIRTUAL TABLE FUNCTION c.door_lake RETURNS TABLE (name VARCHAR)
+    AS SELECT name FROM which_secret('https://acl-door-lake.example/x', 'http') WHERE storage = 'node';
 -- analysts may reach the secrets statements in acl (the capability): the service still refuses them, as no admins
 ACL ADMIN GRANT CATALOG c TO ROLE analysts WITH (select, secrets) MAIN;
 -- bob, a service admin: manages the service's secrets through the node (tresor specs/009, acl spec 082)
@@ -54,7 +59,7 @@ SELECT 'check:node ' || subject || '|' || coalesce(actor, 'NULL') FROM node.whoa
 SELECT 'check:node-lake ' || count(*) FROM which_secret('https://acl-lake.example/x', 'http') WHERE storage = 'node';
 
 -- tresor's own refusals of act_for_sessions() are audited (specs/015): none may be reached from a session
-SET tresor_audit_level = 'denied';
+SET tresor_audit_level = 'all';
 CALL enable_logging('tresor', storage := 'memory');
 -- the CLI warns once that logging moved, and its colour codes lead the next line: this one, not a check
 SELECT 'logging to memory';
@@ -65,14 +70,17 @@ SELECT 'check:opened ' || (handle IS NOT NULL) FROM h;
 .output @WORK@/under_session.sql
 SELECT acl_session_sql(handle, 'SELECT ''check:session '' || subject || ''|'' || actor FROM c.me()') || ';' FROM h;
 SELECT acl_session_sql(handle, 'SELECT ''check:session-lake '' || name FROM c.lake()') || ';' FROM h;
+-- the door's connection is no user's context (acl spec 207): the node's secret, fetched as the node, for her statement
+SELECT acl_session_sql(handle, 'SELECT ''check:session-door-lake '' || name FROM c.door_lake()') || ';' FROM h;
 -- the switch is acl's never set (acl spec 092): refused by acl before tresor sees it
 SELECT acl_session_sql(handle, 'SELECT ''check:acl-never '' || changed FROM node.act_for_sessions()') || ';' FROM h;
 .output
 .read @WORK@/under_session.sql
--- `of true`: the audit is visible here at all - the session's lookups in `owner` (which does not act) were
--- denied and logged; without any row the zero would prove nothing
-SELECT 'check:never-reached-tresor ' || count(*) FILTER (detail = 'act_for_sessions') || ' of '
-    || (count(*) > 0) FROM duckdb_logs_parsed('tresor') WHERE outcome = 'denied';
+-- `of true`: what tresor logs on the session's connection is visible here at all - the lookup of acl_door_lake, made
+-- as the node yet carrying the session (specs/056); without it the zero would prove nothing
+SELECT 'check:never-reached-tresor ' || count(*) FILTER (detail = 'act_for_sessions' AND outcome = 'denied')
+    || ' of ' || (count(*) FILTER (kind = 'lookup' AND secret = 'acl_door_lake' AND coalesce(acl_session, '') <> '') > 0)
+    FROM duckdb_logs_parsed('tresor');
 SELECT 'check:closed ' || acl_session_close(handle) FROM h;
 
 -- bob's session: the only tresor catalog is taken (the owner's attachment goes first), the service lets him
@@ -112,3 +120,4 @@ SELECT 'check:admin-dropped ' || count(*) FROM owner.secrets() WHERE name = 'bob
 
 DETACH node;
 DROP PERSISTENT SECRET acl_lake FROM owner;
+DROP PERSISTENT SECRET acl_door_lake FROM owner;

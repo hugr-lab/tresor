@@ -67,10 +67,22 @@ SELECT subject, actor FROM corp.whoami();
 ----
 alice	client:etl
 
+# in acl's user context the lookup goes through the grant (elsewhere the node's, specs/056)
+statement ok
+SET acl_stub_user_context = true;
+
 query I
-SELECT tresor_secret_param('node_lake', 'key_id');
+SELECT tresor_secret_param('traced', 'as_seen');
 ----
-VARCHAR NODE
+VARCHAR alice
+
+statement ok
+RESET acl_stub_user_context;
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR client:etl
 
 statement ok
 RESET acl_stub_session;
