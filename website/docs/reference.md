@@ -83,7 +83,7 @@ statement's text.
 
 | Function | Returns | |
 | --- | --- | --- |
-| `corp.whoami()` | `service`, `issuer`, `subject`, `roles`, `actor`, `expires_at`, `can_create`, `login`, `name` | Who is logged in. `login` is `browser`, `device`, `remembered`, `page`, `client_credentials`, `private_key_jwt`, `federated`, `managed_identity` or `token`. |
+| `corp.whoami()` | `service`, `issuer`, `subject`, `roles`, `actor`, `expires_at`, `can_create`, `login`, `name` | Who is logged in. `can_create` is the secret types the caller may create: `[*]` any, `[]` none, or a scoped administrator's types. `login` is `browser`, `device`, `remembered`, `page`, `client_credentials`, `private_key_jwt`, `federated`, `managed_identity` or `token`. |
 | `corp.secrets()` | `name`, `type`, `provider`, `scope`, `comment`, `owner`, `permissions`, `dynamic`, `updated_at`, `version` | The secrets the caller may see, never their material. |
 | `corp.grants(secret)` | `id`, `principal`, `verbs` | A secret's grants (administrators). |
 | `corp.grant_secret(secret, principal, ['use'])` | `id`, `principal`, `verbs` | Give `use` to a `role:` or `group:` principal. |

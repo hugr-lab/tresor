@@ -100,14 +100,15 @@ void WhoamiScan(ClientContext &context, TableFunctionInput &data, DataChunk &out
 			expires_at = Value::TIMESTAMPTZ(timestamp_tz_t(parsed));
 		}
 	}
-	// permissions.create: true -> everything, false -> nothing, a list -> those name patterns
+	// permissions.create: true -> every type, {"types": [...]} -> those secret types (a scoped administrator,
+	// specs/057), anything else -> nothing (false; and the list of name patterns the protocol no longer has)
 	Value can_create = Value::LIST(LogicalType::VARCHAR, vector<Value>());
 	auto permissions = yyjson_obj_get(root, "permissions");
 	auto create = permissions && yyjson_is_obj(permissions) ? yyjson_obj_get(permissions, "create") : nullptr;
 	if (create && yyjson_is_true(create)) {
 		can_create = Value::LIST(LogicalType::VARCHAR, {Value("*")});
-	} else if (create && yyjson_is_arr(create)) {
-		can_create = StringList(create);
+	} else if (create && yyjson_is_obj(create)) {
+		can_create = StringList(yyjson_obj_get(create, "types"));
 	}
 
 	output.data[0].Append(Value(session.Info().api));

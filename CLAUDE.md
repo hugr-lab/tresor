@@ -135,7 +135,8 @@ pointers, braces always, short comments. 2.0 API drift to expect: `ScalarFunctio
   test scripts).
 - **Login directly with the IdP**, never through the secrets service.
 - **Admins manage, roles use** (specs/009): only administrators create secrets and grant `use`, to
-  roles and groups; an admin role implies no `use`. **Under a delegation grant** a server uses its own
+  roles and groups; an admin role implies no `use`. An administrator may be scoped by secret type, never by
+  name (specs/057: `permissions.create` `{"types": [...]}`). **Under a delegation grant** a server uses its own
   grants for the user's statement (never its bare identity), and passes management on only for a user
   who is an admin, as the service's policy allows.
 - **The protocol page is normative**: a change to requests/responses is a change to

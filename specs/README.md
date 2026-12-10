@@ -73,3 +73,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [053](053-compute-kinds/spec.md) | one kind for each failure of a computed parameter - an interrupt `UNAVAILABLE`, a login that is over `DENIED` | implemented |
 | [054](054-statement-trace/spec.md) | the node's own calls in the statement's trace - acl's published trace for every caller (duckdb-acl spec 204, ACLC 3) | implemented |
 | [055](055-correlation-id/spec.md) | the statement's correlation id on the wire - `X-Correlation-Id`, a second optional trace header | implemented |
+| [057](057-scoped-admin-types/spec.md) | administrators scoped by secret type - `permissions.create` `{"types": [...]}`, and grants a service makes by its own rules | implemented |

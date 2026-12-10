@@ -16,6 +16,17 @@ All notable changes to tresor are documented here. The format follows
 - **`X-Correlation-Id`** (specs/055, the protocol's Tracing): the statement's correlation id goes to the service, with
   or without a `traceparent`, when it is 1-128 characters of `[A-Za-z0-9._:-]`. A service may keep it in its audit and never
   trusts it. The reference server allows it in CORS and logs it.
+- **Administrators scoped by secret type** (specs/057, the protocol's Permissions):
+  - A service may make an administrator one of some secret types only. `whoami`'s `permissions.create` is then
+    `{"types": [...]}`, and `corp.whoami()` shows those types in `can_create`.
+  - A service may limit whom such an administrator grants `use` to, and what material it writes.
+  - A service may grant `use` on a new secret by rules of its own.
+  - A conformance file for a service with scoped administrators, gated on `TRESOR_SCOPED_ADMIN_*`.
+
+### Removed
+
+- **`permissions.create` as a list of name patterns** (specs/057): it was left from the protocol's first draft, and
+  no service sends it since specs/009. `can_create` shows such a list as `[]`.
 
 ### Changed
 

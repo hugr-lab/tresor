@@ -65,8 +65,9 @@ CODES = {}     # authorization code -> (challenge, redirect_uri, identity)
 DEVICES = {}   # device code -> pending polls left before approval
 DEVICE_CHALLENGES = {}  # device code -> its PKCE challenge (S256)
 
+# a scoped administrator of two types (specs/057): whoami's permissions.create as {"types": [...]}
 PERSON = {"subject": "alice", "name": "alice@corp.example", "roles": ["role:analysts", "group:sales"],
-          "create": ["team_a_*"]}
+          "create": {"types": ["http", "s3"]}}
 # specs/025: who logs in when the IdP is asked to pick the account (prompt=select_account) - another person
 OTHER_PERSON = {"subject": "bob", "name": "Bob", "roles": ["role:analysts"], "create": []}
 # ...who may not use alice_lake: a kept catalog that takes up bob's login must not serve it (specs/025)

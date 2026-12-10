@@ -46,7 +46,10 @@ Two kinds of callers, and one rule each:
   keep your own in your DuckDB (`CREATE SECRET`). `corp.secrets()` shows `permissions = [use]`.
 - **Administrators manage.** They create, change, annotate and delete secrets, and grant `use` to
   roles and groups. An administrative role does not imply `use`: to use a secret, an administrator
-  grants it to one of their own roles, like anyone else.
+  grants it to one of their own roles, like anyone else. A service may make an administrator one of
+  some secret types only (a duckdb-acl node that keeps its users' secrets, of type `acl_user`):
+  `corp.whoami()` then shows those types in `can_create`. A service may also grant `use` on a new
+  secret by rules of its own (tresor-server: by type). Such grants show in `corp.grants(…)` like any.
 
 Nobody but an administrator can put a secret where your lookups find it, so nobody can plant one on
 your paths.

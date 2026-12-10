@@ -1,0 +1,127 @@
+# name: test/sql/conformance/scoped_admin.test
+# description: duckdb-secrets/1 conformance - an administrator scoped by secret type (specs/057)
+# group: [conformance]
+
+# A service with scoped administrators names one for the suite: a client-credentials client of the conformance issuer
+# that administers the secret type `http` only and may give `use` to TRESOR_SCOPED_ADMIN_GRANTEE (a role: or group:).
+# The conformance client (TRESOR_CONFORMANCE_CLIENT_*) writes the secret of another type. The reference server has no
+# scoped administrators: there this file skips (tresor-server's conformance run sets these).
+require-env TRESOR_SCOPED_ADMIN_CLIENT_ID
+
+require-env TRESOR_SCOPED_ADMIN_CLIENT_SECRET
+
+require-env TRESOR_SCOPED_ADMIN_GRANTEE
+
+require-env TRESOR_CONFORMANCE_HOST
+
+require-env TRESOR_CONFORMANCE_INSECURE
+
+require-env TRESOR_CONFORMANCE_ISSUER
+
+require-env TRESOR_CONFORMANCE_CLIENT_ID
+
+require-env TRESOR_CONFORMANCE_CLIENT_SECRET
+
+# the types http and s3
+require httpfs
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET conformance_login (TYPE tresor, SCOPE 'tresor:{TRESOR_CONFORMANCE_HOST}',
+    FLOW 'client_credentials', CLIENT_ID '{TRESOR_CONFORMANCE_CLIENT_ID}',
+    CLIENT_SECRET '{TRESOR_CONFORMANCE_CLIENT_SECRET}', ISSUER '{TRESOR_CONFORMANCE_ISSUER}');
+
+statement ok
+ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS svc (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE});
+
+# the scoped administrator's login, named by its ATTACH (SECRET); its scope covers no host, so the conformance
+# client's stays the one an ATTACH without SECRET finds
+statement ok
+CREATE SECRET conformance_scoped_login (TYPE tresor, SCOPE 'tresor:conformance-scoped.invalid',
+    FLOW 'client_credentials', CLIENT_ID '{TRESOR_SCOPED_ADMIN_CLIENT_ID}',
+    CLIENT_SECRET '{TRESOR_SCOPED_ADMIN_CLIENT_SECRET}', ISSUER '{TRESOR_CONFORMANCE_ISSUER}');
+
+statement ok
+ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS scoped (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE},
+    SECRET 'conformance_scoped_login');
+
+# whoami: permissions.create is {"types": ["http"]}
+query I
+SELECT can_create FROM scoped.whoami();
+----
+[http]
+
+statement ok
+DROP PERSISTENT SECRET IF EXISTS conformance_scoped FROM scoped;
+
+statement ok
+DROP PERSISTENT SECRET IF EXISTS conformance_scoped_other FROM svc;
+
+# a secret of its type: created, and it holds the management verbs on it
+statement ok
+CREATE PERSISTENT SECRET conformance_scoped IN scoped (TYPE http, SCOPE 'https://conformance-scoped.invalid',
+    BEARER_TOKEN 'conformance');
+
+query III
+SELECT type, list_contains(permissions, 'update'), list_contains(permissions, 'grant')
+FROM scoped.secrets() WHERE name = 'conformance_scoped';
+----
+http	true	true
+
+# a secret of another type: refused
+statement error
+CREATE PERSISTENT SECRET conformance_scoped_s3 IN scoped (TYPE s3, KEY_ID 'k', SECRET 's');
+----
+you may not create the secret conformance_scoped_s3
+
+# a replace that would change its secret's type out of its types: refused, the secret as it was
+statement error
+CREATE OR REPLACE PERSISTENT SECRET conformance_scoped IN scoped (TYPE s3, KEY_ID 'k', SECRET 's');
+----
+you may not create or replace the secret conformance_scoped
+
+query I
+SELECT type FROM scoped.secrets() WHERE name = 'conformance_scoped';
+----
+http
+
+# a replace over a secret of another type: refused, whatever type it writes
+statement ok
+CREATE PERSISTENT SECRET conformance_scoped_other IN svc (TYPE s3, SCOPE 's3://conformance-scoped-other',
+    KEY_ID 'k', SECRET 's');
+
+statement error
+CREATE OR REPLACE PERSISTENT SECRET conformance_scoped_other IN scoped (TYPE http,
+    SCOPE 'https://conformance-scoped.invalid', BEARER_TOKEN 'conformance');
+----
+you may not create or replace the secret conformance_scoped_other
+
+query I
+SELECT type FROM svc.secrets() WHERE name = 'conformance_scoped_other';
+----
+s3
+
+# no variable: a variable has no type (or the service keeps none)
+statement error
+CALL scoped.set_variable('conformance_scoped_var', 'v');
+----
+<REGEX>:.*(you may not set the variable conformance_scoped_var|does not hold variables).*
+
+# use, given to the principal it may give it to, on a secret of its type
+query II
+SELECT principal, verbs FROM scoped.grant_secret('conformance_scoped', '{TRESOR_SCOPED_ADMIN_GRANTEE}', ['use']);
+----
+{TRESOR_SCOPED_ADMIN_GRANTEE}	[use]
+
+query I
+SELECT count(*) FROM scoped.grants('conformance_scoped') WHERE principal = '{TRESOR_SCOPED_ADMIN_GRANTEE}';
+----
+1
+
+statement ok
+DROP PERSISTENT SECRET conformance_scoped FROM scoped;
+
+statement ok
+DROP PERSISTENT SECRET conformance_scoped_other FROM svc;

@@ -33,6 +33,8 @@ fixes only what a client sees.
 - Names of secrets are compared exactly. A client sends them in one canonical form (tresor: lower
   case, as DuckDB compares secret names case-insensitively). A service whose store compares otherwise
   (SQL Server's trailing spaces, a case-insensitive collation) still compares exactly.
+- A secret's `type` is compared exactly too. A client sends it in lower case (tresor does: DuckDB compares secret
+  types case-insensitively, as names).
 - A service **MAY** refuse, with `422 invalid_secret`, a secret's name or a grant's id that:
   - is empty, or longer than 200 characters;
   - is not UTF-8;
@@ -149,8 +151,8 @@ it. Identity, ownership and the audit go by `subject`; grants go by roles and gr
 token carries none (a service's, often); under delegation it is the user's.
 `actor` is set when the call is made by a server on a user's behalf ([delegation](#delegation)).
 `roles` lists the caller's principals other than its `subject:` (`role:`, `group:`, and `client:`
-for a service). `permissions.create` is `true`, `false`, or a list of name patterns the caller may
-create.
+for a service). `permissions.create` is `true` (any secret or variable), `false`, or `{"types": ["<type>", …]}`:
+the secret types a [scoped administrator](#permissions) may create.
 
 ## Secrets
 
@@ -320,9 +322,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   given and refuses nothing by value, beyond its own syntax: a reference it cannot parse, an
   operation it does not serve, or a literal that would be served as a reference (`422
   invalid_secret`, naming the parameter). A secret holding references (`ref+…`, `mint+…`) is written
-  only by an administrator, as every secret is ([Permissions](#permissions)): what such a reference
-  reaches is bounded by what the service itself may read, so a service's administrators are trusted
-  with that, and its sources are kept narrow.
+  only by an administrator, as every secret is, and a service MAY keep it from a scoped one
+  ([Permissions](#permissions)): what such a reference reaches is bounded by what the service itself may
+  read, so a service's administrators are trusted with that, and its sources are kept narrow.
 
 #### `unwrap`
 
@@ -397,9 +399,22 @@ is not refused at write: such an unwrap is `invalid_input`, as any.
 **Administrators** manage secrets; everyone else only uses what their roles are granted. Which
 principals are administrators is the service's configuration.
 
+**An administrator may be one of some secret types only** (a scoped administrator):
+- It holds `create`, `update`, `delete`, `annotate` and `grant` on secrets of those types only, and creates no
+  variables (they have no type).
+- A replace stays within its types. A `PUT` over a secret of another type, or one that would change a secret's type
+  out of them, is `403 no_verb`.
+- A service MAY also limit whom a scoped administrator gives `use` to. A grant to any other principal is `403
+  no_verb`; `422` stays for a malformed principal or verb.
+- A service MAY limit what a scoped administrator writes (a reference, `ref+…`, or a computed parameter, `mint+…`),
+  and manage only secrets without such material. It MAY keep its own types out of a scoped administrator's reach.
+  Each of these is `403 no_verb`.
+- The management verbs a descriptor lists for a scoped administrator may include a secret whose material it may not
+  manage (above). A write to that secret is then `403 no_verb`.
+
 | Verb | Level | Held by |
 | --- | --- | --- |
-| `create` | service | administrators, for secrets and variables (in `whoami`: `permissions.create`, [above](#identity)) |
+| `create` | service | administrators, for secrets and variables; a scoped administrator, for secrets of its types (in `whoami`: `permissions.create`, [above](#identity)) |
 | `use` | secret | the principals a grant names: roles and groups |
 | `update` | secret | administrators: replace params / material |
 | `delete` | secret | administrators |
@@ -426,7 +441,11 @@ Writes are immediate: a client has no transaction to join them to, and tresor do
 `ROLLBACK` does not undo them.
 
 A grant names a `role:` or a `group:` principal and the verbs `["use"]`, nothing else. Any other
-principal or verb is `422 invalid_secret`. The id is the client's choice.
+principal or verb is `422 invalid_secret`. The id of a grant a client makes is the client's choice.
+
+A service MAY grant `use` on a new secret by rules of its own (tresor-server: by the secret's type, set by its
+administrators). It does so on creation only, the `201` of a `PUT`, never on a replace. Such a grant is an ordinary
+grant: it names a `role:` or a `group:`, and it is listed, replaced and revoked as any. Its id is the service's.
 
 ## Variables
 
@@ -498,8 +517,9 @@ session". It does not add the user's rights to the server's:
 - **`use` is the server's own.** The user gets exactly what an administrator granted the server, for
   the statements the server runs for them, and nothing more.
 - **Management passes through a server only for an administrator.** The user must hold an
-  administrative role themselves, and the service's policy must let this server pass that verb on.
-  This is how an administrator manages secrets through a node.
+  administrative role themselves, and the service's policy must let this server pass that verb on. A
+  scoped administrator's management passes on the same way, within its types. This is how an
+  administrator manages secrets through a node.
 - Material that depends on the caller ([dynamic secrets](#dynamic-secrets): a token minted for
   them, a claim of their token) is made for the grant's **user**, never for the server.
 
@@ -614,7 +634,10 @@ variables. It checks what a client can observe:
   with an operation, no parameters on its descriptor, an `unwrap` of known vectors (OAEP) with and
   without the thumbprint, an input that does not compute and an unknown thumbprint answered alike, a
   caller without `use`; PKCS#1 v1.5 vectors (SQL Server 2019, 2022) only for a service that decrypts
-  them (`TRESOR_CONFORMANCE_MINT_V15`).
+  them (`TRESOR_CONFORMANCE_MINT_V15`);
+- a scoped administrator, only for a service that has them (`TRESOR_SCOPED_ADMIN_*`): an administrator of the type
+  `http` and its grantee - `whoami`, its type created and managed, another type refused, a replace kept within its
+  types, no variable; the limits a service MAY add, only where it does (`TRESOR_SCOPED_ADMIN_LIMITS`).
 
 This page is normative; the suite checks it and never requires what the page does not. It grows as
 the page does (by additions). The [reference server](./reference-server.md) passes it in CI, next to

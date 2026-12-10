@@ -1,0 +1,69 @@
+# name: test/sql/conformance/scoped_admin_limits.test
+# description: duckdb-secrets/1 conformance - the limits a service MAY put on a scoped administrator (specs/057)
+# group: [conformance]
+
+# The scoped administrator of scoped_admin.test, on a service that limits it (TRESOR_SCOPED_ADMIN_LIMITS, tresor-server):
+# use only to TRESOR_SCOPED_ADMIN_GRANTEE, no reference (ref+…) and no computed parameter (mint+…) written. Each is
+# `403 no_verb`. A service without these limits leaves TRESOR_SCOPED_ADMIN_LIMITS unset.
+require-env TRESOR_SCOPED_ADMIN_LIMITS
+
+require-env TRESOR_SCOPED_ADMIN_CLIENT_ID
+
+require-env TRESOR_SCOPED_ADMIN_CLIENT_SECRET
+
+require-env TRESOR_SCOPED_ADMIN_GRANTEE
+
+require-env TRESOR_CONFORMANCE_HOST
+
+require-env TRESOR_CONFORMANCE_INSECURE
+
+require-env TRESOR_CONFORMANCE_ISSUER
+
+# the type http
+require httpfs
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE SECRET conformance_scoped_login (TYPE tresor, SCOPE 'tresor:conformance-scoped.invalid',
+    FLOW 'client_credentials', CLIENT_ID '{TRESOR_SCOPED_ADMIN_CLIENT_ID}',
+    CLIENT_SECRET '{TRESOR_SCOPED_ADMIN_CLIENT_SECRET}', ISSUER '{TRESOR_CONFORMANCE_ISSUER}');
+
+statement ok
+ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS scoped (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE},
+    SECRET 'conformance_scoped_login');
+
+statement ok
+DROP PERSISTENT SECRET IF EXISTS conformance_scoped_limits FROM scoped;
+
+statement ok
+CREATE PERSISTENT SECRET conformance_scoped_limits IN scoped (TYPE http, SCOPE 'https://conformance-limits.invalid',
+    BEARER_TOKEN 'conformance');
+
+# use to a principal it may not give it to
+statement error
+SELECT * FROM scoped.grant_secret('conformance_scoped_limits', 'role:conformance_scoped_not_allowed', ['use']);
+----
+you may not grant on the secret conformance_scoped_limits
+
+# a reference, and a computed parameter: refused, nothing written
+statement error
+CREATE PERSISTENT SECRET conformance_scoped_ref IN scoped (TYPE http, SCOPE 'https://conformance-ref.invalid',
+    BEARER_TOKEN 'ref+vault://conformance/token');
+----
+you may not create the secret conformance_scoped_ref
+
+statement error
+CREATE OR REPLACE PERSISTENT SECRET conformance_scoped_limits IN scoped (TYPE http,
+    SCOPE 'https://conformance-limits.invalid', BEARER_TOKEN 'mint+login://conformance');
+----
+you may not create or replace the secret conformance_scoped_limits
+
+query I
+SELECT count(*) FROM scoped.secrets() WHERE name = 'conformance_scoped_ref';
+----
+0
+
+statement ok
+DROP PERSISTENT SECRET conformance_scoped_limits FROM scoped;
