@@ -24,11 +24,11 @@ before tresor sees the path.
 | `INSECURE_HTTP` | boolean | `false` | Plain http, for a service on this machine only (`127.0.0.1`, `::1`, `localhost`). |
 | `LOGIN_TIMEOUT` | seconds | `300` | How long a person's login waits. |
 | `REMEMBER` | boolean | `true` | Keep a person's login in the credential store (`tresor_keychain`). `REMEMBER true` is refused for a service's login. |
-| `ACT_FOR_SESSIONS` | boolean | `false` | On a duckdb-acl node: act for each session's user ([Concepts](./concepts.md#on-a-duckdb-acl-node)). Needs a service login of flow `client_credentials` or `federated`. |
+| `ACT_FOR_SESSIONS` | boolean | `false` | On a duckdb-acl node: act for each session's user, in its management and in the calls acl marks the user's context ([Concepts](./concepts.md#on-a-duckdb-acl-node)); every other lookup is the node's. Needs a service login of flow `client_credentials` or `federated`. |
 | `EXCHANGE` | `'token_exchange'`, `'on_behalf_of'` | `'token_exchange'` | With `ACT_FOR_SESSIONS`: RFC 8693, or Entra's On-Behalf-Of. |
 | `EXCHANGE_SCOPE` | text | — | With `ACT_FOR_SESSIONS`: the scope asked for. Required with `on_behalf_of` (`api://…/.default`). |
 | `EXCHANGE_AUDIENCE` | text | the discovery's `audience`, when the node's own token is issued for it | With `ACT_FOR_SESSIONS`: the audience users' tokens are exchanged for. Required when the discovery sets `audience_parameter`; ignored with `on_behalf_of` (its scope decides). |
-| `SESSION_GRANT_WAIT` | seconds, 0 to 600 | `10` | With `ACT_FOR_SESSIONS`: how long a statement waits for its session's delegation grant. |
+| `SESSION_GRANT_WAIT` | seconds, 0 to 600 | `10` | With `ACT_FOR_SESSIONS`: how long a call through a session's delegation grant waits for it. |
 
 ## The `tresor` secret: a service's login
 
@@ -150,7 +150,7 @@ paddings each key's source serves, and so which SQL Server versions' backups.
 
 #### For an extension
 
-What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0 and later; tresor pins v0.18.0: the
+What a consumer of `secret_compute` can count on (duckdb-ext-common v0.17.0 and later; tresor pins v0.19.0: the
 contract `SCMP`, version 1):
 
 - **Finding the secret.** `GetSecretByName(name, 'corp')`, or a lookup by path, finds nothing - no error - for a

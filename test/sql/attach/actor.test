@@ -92,8 +92,24 @@ SELECT subject, actor FROM corp.whoami();
 ----
 alice	client:etl
 
-# under the grant the node's own rights apply (specs/009): its secrets, served for alice's statement - the
-# material fetched through the grant, cached for this session only
+# acl publishes the session on every connection its statements run on (acl spec 078), and marks the user's context
+# only on a call's connection (acl spec 207, ACLC 4). Anywhere else a lookup is the node's, as without a session
+# (specs/056): the service sees the node, and the event names the session's user
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR client:etl
+
+statement ok
+SET acl_stub_user_context = true;
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR alice
+
+# in the user's context the node's own rights apply under the grant (specs/009): its secrets, served for alice's
+# statement - the material fetched through the grant, cached for this session only
 query I
 SELECT name FROM corp.secrets() ORDER BY name;
 ----
@@ -142,7 +158,7 @@ actor_not_allowed
 query I
 SELECT acl_stub_stamp(99);
 ----
-3
+4
 
 statement error
 SELECT * FROM corp.whoami();
@@ -155,19 +171,20 @@ SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3') WHERE storage =
 0
 
 query I
-SELECT acl_stub_stamp(3);
+SELECT acl_stub_stamp(4);
 ----
 99
 
-# the same service, attached without acting: under an acl session its explicit calls are refused and its
-# lookups find nothing (attached only for this: by name, two storages holding one secret are ambiguous)
+# the same service, attached without acting: under an acl session its explicit calls are refused, and its lookups
+# are the node's even in the user's context - the user's secrets need both (specs/056). Attached only for this:
+# by name, two storages holding one secret are ambiguous
 statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS plain (INSECURE_HTTP true);
 
 query I
-SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3') WHERE storage = 'plain';
+SELECT count(*) FROM duckdb_secrets() WHERE storage = 'plain' AND name = 'node_lake';
 ----
-0
+1
 
 statement error
 SELECT * FROM plain.whoami();
@@ -270,6 +287,19 @@ query I
 SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3');
 ----
 0
+
+# ...but outside the user's context such a user reads with the node's secrets, as a user of the issuer tresor
+# exchanges at (or a native user) does: granted once, in acl (specs/056)
+statement ok
+SET acl_stub_user_context = false;
+
+query I
+SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3');
+----
+1
+
+statement ok
+SET acl_stub_user_context = true;
 
 statement ok
 SET acl_stub_session = '';

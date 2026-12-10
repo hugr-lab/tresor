@@ -59,10 +59,13 @@ public:
 	//! Stop serving - only if `session` is still the one served (a later ATTACH may have taken over).
 	void Deactivate(const TresorSession &session);
 
-	//! Whom a call made for the statement running on `context` goes as (specs/008): the node, when no
+	//! Whom a call made for the statement running on `context` goes as (specs/008, 056): the node, when no
 	//! duckdb-acl session runs there (or there is no connection); the session's user through its grant;
-	//! or nobody, with the reason. A lookup waits here for a pending grant, up to SESSION_GRANT_WAIT.
-	Caller CallerFor(optional_ptr<ClientContext> context);
+	//! or nobody, with the reason. Under a session, a USE (a lookup, a variable, a computed parameter) goes
+	//! through the grant only where acl marks the connection the user's context and this catalog acts for
+	//! sessions - anywhere else it is the node's (Caller::as_node); a MANAGE always goes through the grant.
+	//! A call through the grant waits here for a pending one, up to SESSION_GRANT_WAIT.
+	Caller CallerFor(optional_ptr<ClientContext> context, CallerPurpose purpose);
 	//! The service refused a caller's grant (401): the acl session gets nothing more.
 	void GrantRejected(const Caller &caller);
 
@@ -174,7 +177,7 @@ private:
 	SecretEntry EntryOf(unique_ptr<const BaseSecret> secret);
 	//! Is this the first refused lookup of the acl session here (the audit tells it once)?
 	bool FirstRefusal(const string &acl_session);
-	Caller CallerOf(optional_ptr<CatalogTransaction> transaction);
+	Caller CallerOf(optional_ptr<CatalogTransaction> transaction, CallerPurpose purpose);
 
 	DatabaseInstance &db;                // the instance whose secret manager owns this storage
 	weak_ptr<TresorAudit> audit;         // the instance's: it goes with the ObjectCache, before this storage

@@ -31,15 +31,23 @@ things beyond roles:
 ## What a server must never do
 
 A server acting for users **never adds its own authority** to a user's request beyond what an
-administrator granted it. Every call it makes on a user's behalf carries the user's delegation
+administrator granted it. Every call it makes in a user's name carries the user's delegation
 grant. The service answers with the server's own grants for the user's statement, and passes
-management through only for a user who is an administrator, where its policy allows. On a duckdb-acl
-node, tresor holds to this per statement. A statement that acl publishes as running under a user's
-session is served through that session's grant, or gets nothing from the service. It never falls
-back to the node's bare identity, whether the grant is pending, failed or revoked, or the attachment
-does not act for sessions at all. The session is what acl publishes on the statement's connection. A
-lookup made without a connection (a background refresh), or on an internal connection some extension
-opens, runs as the node. Keep such work out of users' reach with acl's function gate.
+management through only for a user who is an administrator, where its policy allows.
+
+On a duckdb-acl node, tresor decides per statement, by what acl publishes on its connection (specs/056):
+- **Management in a session's statement goes through the session's grant, or is refused.** This covers writes,
+  grants, `corp.whoami()` and `corp.secrets()`. It never falls back to the node.
+- **A lookup gets the user's own secrets only where both hold:** acl marks the connection the user's context (a call
+  an administrator wrote in `acl_user_call`, or a reader granted `AS USER`, duckdb-acl spec 207), and the catalog acts
+  for sessions. There it goes through the grant, or gets nothing. It never falls back to the node, whether the grant
+  is pending, failed or revoked, or the user has none (a native user, a user of another identity provider).
+- **Every other lookup is the node's, as for any client.** That covers a door's connection, DuckLake's data files,
+  attached sources, a reader granted the ordinary way, and a catalog that does not act for sessions. The session stays
+  on tresor's events and the statement's trace goes to the service, so the service's log joins acl's audit, which
+  names the user.
+- A lookup made without a connection (a background refresh), or on an internal connection some extension opens, runs
+  as the node.
 
 The node's secrets are kept from users by **acl's function gate, not by the credentials**. A user
 who could name the node's paths directly (`read_parquet`, `COPY`, `ATTACH`, a replacement scan, any

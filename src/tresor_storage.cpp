@@ -621,7 +621,7 @@ bool TresorSecretStorage::IncludeInLookups() {
 	return session != nullptr;
 }
 
-Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context) {
+Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context, CallerPurpose purpose) {
 	Caller caller;
 	shared_ptr<TresorActor> acting;
 	{
@@ -663,6 +663,14 @@ Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context) {
 	caller.acl_session = view.session_id.empty() ? "?" : view.session_id;
 	caller.user = view.principal.issuer.empty() ? view.principal.subject
 	                                            : "subject:" + view.principal.issuer + "|" + view.principal.subject;
+	// the user's secrets only where both hold (specs/056): acl marks the connection the user's context (a call
+	// acl made for the user's own secrets, acl spec 207) and this catalog acts for sessions. Every other use - a
+	// door's connection, DuckLake's files, a catalog that does not act - is the node's, as for any client; the
+	// session stays on the caller for the audit and the trace
+	if (purpose == CallerPurpose::USE && (!view.user_context || !acting)) {
+		caller.as_node = true;
+		return caller;
+	}
 	if (!acting) {
 		caller.refused = storage_name +
 		                 " does not act for duckdb-acl sessions (ATTACH it with ACT_FOR_SESSIONS, or CALL " +
@@ -683,8 +691,8 @@ Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context) {
 	return caller;
 }
 
-Caller TresorSecretStorage::CallerOf(optional_ptr<CatalogTransaction> transaction) {
-	return CallerFor(transaction ? transaction->context : nullptr);
+Caller TresorSecretStorage::CallerOf(optional_ptr<CatalogTransaction> transaction, CallerPurpose purpose) {
+	return CallerFor(transaction ? transaction->context : nullptr, purpose);
 }
 
 void TresorSecretStorage::GrantRejected(const Caller &caller) {
@@ -1042,8 +1050,9 @@ SecretEntry TresorSecretStorage::EntryOf(unique_ptr<const BaseSecret> secret) {
 
 SecretMatch TresorSecretStorage::LookupSecret(const string &path, const string &type,
                                               optional_ptr<CatalogTransaction> transaction) {
-	// a statement under an acl session sees its user's secrets or none - never the node's (specs/008)
-	auto caller = CallerOf(transaction);
+	// under an acl session: the user's secrets in acl's user context of a catalog acting for sessions, or none;
+	// anywhere else the node's (specs/008, 056)
+	auto caller = CallerOf(transaction, CallerPurpose::USE);
 	shared_ptr<View> view;
 	auto list = Snapshot(caller, view);
 	if (!view) {
@@ -1083,7 +1092,7 @@ SecretMatch TresorSecretStorage::LookupSecret(const string &path, const string &
 
 unique_ptr<SecretEntry> TresorSecretStorage::GetSecretByName(const string &name,
                                                              optional_ptr<CatalogTransaction> transaction) {
-	auto caller = CallerOf(transaction);
+	auto caller = CallerOf(transaction, CallerPurpose::USE);
 	shared_ptr<View> view;
 	auto list = Snapshot(caller, view);
 	if (!view) {
@@ -1101,7 +1110,7 @@ unique_ptr<SecretEntry> TresorSecretStorage::GetSecretByName(const string &name,
 }
 
 vector<SecretEntry> TresorSecretStorage::AllSecrets(optional_ptr<CatalogTransaction> transaction) {
-	auto caller = CallerOf(transaction);
+	auto caller = CallerOf(transaction, CallerPurpose::USE);
 	shared_ptr<View> view;
 	auto list = Snapshot(caller, view); // never throws: duckdb_secrets() must work while a service is down
 	vector<SecretEntry> out;
@@ -1254,7 +1263,7 @@ void TresorSecretStorage::Invalidate(const string &name) {
 
 unique_ptr<const BaseSecret> TresorSecretStorage::RefreshMaterial(const string &name,
                                                                   optional_ptr<CatalogTransaction> transaction) {
-	auto caller = CallerOf(transaction);
+	auto caller = CallerOf(transaction, CallerPurpose::USE);
 	shared_ptr<View> view;
 	for (auto &d : Snapshot(caller, view)) {
 		if (!StringUtil::CIEquals(d.name, name) || !Lookupable(d) || !d.May("use")) {
@@ -1321,7 +1330,7 @@ string TresorSecretStorage::ServiceName(const Caller &caller, const string &name
 unique_ptr<SecretEntry> TresorSecretStorage::StoreSecret(unique_ptr<const BaseSecret> secret,
                                                          OnCreateConflict on_conflict,
                                                          optional_ptr<CatalogTransaction> transaction) {
-	auto caller = CallerOf(transaction);
+	auto caller = CallerOf(transaction, CallerPurpose::MANAGE);
 	if (!caller.session) {
 		throw InvalidInputException("tresor: %s is detached", storage_name);
 	}
@@ -1386,7 +1395,7 @@ unique_ptr<SecretEntry> TresorSecretStorage::StoreSecret(unique_ptr<const BaseSe
 
 void TresorSecretStorage::DropSecretByName(const Identifier &name_p, OnEntryNotFound on_entry_not_found,
                                            optional_ptr<CatalogTransaction> transaction) {
-	auto caller = CallerOf(transaction);
+	auto caller = CallerOf(transaction, CallerPurpose::MANAGE);
 	if (!caller.session) {
 		throw InvalidInputException("tresor: %s is detached", storage_name);
 	}

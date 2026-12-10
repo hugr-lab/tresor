@@ -48,7 +48,7 @@ void ReadVariable(TresorSecretStorage &storage, const shared_ptr<TresorSession> 
                   ExpressionState &state, Vector &result) {
 	auto &context = state.GetContext();
 	RequireVariables(*session, storage.GetName());
-	auto caller = storage.CallerFor(&context);
+	auto caller = storage.CallerFor(&context, CallerPurpose::USE);
 	auto with_fallback = args.ColumnCount() > 1;
 	// a constant name (the usual call) is asked once per chunk, not once per row; and each name once per chunk
 	// whatever the rows - a missing one included (a per-row fallback must not send a request per row)
@@ -126,7 +126,7 @@ void VariablesScan(ClientContext &context, TableFunctionInput &input, DataChunk 
 	}
 	state.done = true;
 	auto &data = input.bind_data->Cast<VariablesBindData>();
-	auto caller = data.storage.CallerFor(&context);
+	auto caller = data.storage.CallerFor(&context, CallerPurpose::MANAGE);
 	if (!caller.refused.empty()) {
 		throw PermissionException("tresor: %s: %s", data.storage.GetName(), caller.refused);
 	}
@@ -226,7 +226,7 @@ void WriteScan(ClientContext &context, TableFunctionInput &input, DataChunk &out
 	state.done = true; // once per statement, whatever happens below
 	auto &data = input.bind_data->Cast<WriteBindData>();
 	auto &storage = data.storage;
-	auto caller = storage.CallerFor(&context);
+	auto caller = storage.CallerFor(&context, CallerPurpose::MANAGE);
 	if (!caller.refused.empty()) {
 		throw PermissionException("tresor: %s: %s", storage.GetName(), caller.refused);
 	}

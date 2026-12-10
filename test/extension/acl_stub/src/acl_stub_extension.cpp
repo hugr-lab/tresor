@@ -23,6 +23,8 @@
 //                                                              -- the statement's trace markers (published with
 //                                                              -- or without a session, ACLC 3) and the user
 //   SET acl_stub_publish_trace = false;                        -- the markers on the session's view alone
+//   SET acl_stub_user_context = true;                          -- the session's statements are in the user's
+//                                                              -- context (ACLC 4, acl spec 207: a call's connection)
 //   SELECT acl_stub_audit_listen();                            -- a sink on tresor's audit contract (specs/011)
 //   SELECT acl_stub_audit_last('lookup');                      -- the last such event, as acl-otel sees it
 //
@@ -121,6 +123,9 @@ public:
 			view.traceparent = traceparent;
 			view.correlation_id = correlation;
 			view.principal.subject = Setting(context, "acl_stub_user");
+			Value user_context;
+			view.user_context = context.TryGetCurrentSetting(Identifier("acl_stub_user_context"), user_context) &&
+			                    !user_context.IsNull() && BooleanValue::Get(user_context);
 			state->Publish(std::move(view));
 		}
 		// the statement's trace, a session's or not (ACLC 3, acl spec 204) - unless acl_stub_publish_trace is false:
@@ -272,6 +277,9 @@ void AclStubExtension::Load(ExtensionLoader &loader) {
 	}
 	config.AddExtensionOption(Identifier("acl_stub_user"), "acl_stub: the user of acl_stub_session",
 	                          LogicalType::VARCHAR, Value(""));
+	config.AddExtensionOption(Identifier("acl_stub_user_context"),
+	                          "acl_stub: the session's statements run in the user's context (ACLC 4)",
+	                          LogicalType::BOOLEAN, Value::BOOLEAN(false));
 	config.AddExtensionOption(Identifier("acl_stub_publish_trace"),
 	                          "acl_stub: publish the statement's trace apart from the session (ACLC 3)",
 	                          LogicalType::BOOLEAN, Value::BOOLEAN(true));

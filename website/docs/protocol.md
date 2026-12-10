@@ -530,6 +530,12 @@ session". It does not add the user's rights to the server's:
 - Material that depends on the caller ([dynamic secrets](#dynamic-secrets): a token minted for
   them, a claim of their token) is made for the grant's **user**, never for the server.
 
+Non-normative: a server MAY also serve a user's statement with its own identity, and no grant, where its own policy
+is the gate. The service then sees the server, and material that depends on the caller is made for the server.
+tresor on a duckdb-acl node uses a grant only for management and for the calls acl marks the user's context, and
+reads everything else as the node. The statement's trace ([Tracing](#tracing)) still joins the service's log to the
+server's audit.
+
 ### Actors
 
 A service decides which servers may act for users at all (`client:` principals), and which

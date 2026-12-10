@@ -252,7 +252,7 @@ SELECT count(*) FROM duckdb_logs WHERE type = 'tresor'
 ----
 0
 
-# --- per caller under a duckdb-acl session: the node's value is never the session user's ----------------------
+# --- per caller under a duckdb-acl session: the user's value in acl's user context, the node's elsewhere -------
 
 statement ok
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS act (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 5);
@@ -270,12 +270,21 @@ SELECT acl_stub_open('v1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PO
 statement ok
 SET acl_stub_session = 'v1';
 
+# outside the user's context (a door's connection): the node's (specs/056)
+query I
+SELECT act.variable('whoami_var');
+----
+for:client:etl
+
+statement ok
+SET acl_stub_user_context = true;
+
 query I
 SELECT act.variable('whoami_var');
 ----
 for:alice
 
-# a session with no grant here is refused, never served as the node
+# in the user's context, a session with no grant here is refused, never served as the node
 statement ok
 SET acl_stub_session = 'never-opened';
 
@@ -283,6 +292,9 @@ statement error
 SELECT act.variable('whoami_var');
 ----
 no delegation grant here
+
+statement ok
+SET acl_stub_user_context = false;
 
 statement ok
 SET acl_stub_session = '';

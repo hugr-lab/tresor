@@ -33,6 +33,20 @@ All notable changes to tresor are documented here. The format follows
 
 ### Changed
 
+- **On a duckdb-acl node, a session's lookups are the node's, except in acl's user context** (specs/056,
+  duckdb-acl spec 207, `acl_connection` contract 4):
+  - A lookup, a variable or a computed parameter in a session's statement goes through the session's delegation
+    grant only where both hold: acl marks the connection the user's context (an `acl_user_call`, a reader granted
+    `AS USER`), and the catalog acts for sessions (`ACT_FOR_SESSIONS`).
+  - Everywhere else it is the node's, as for any client: a door's connection, DuckLake's data files, attached
+    sources. A user is granted once, in acl, and native users and users of another identity provider read what acl
+    lets them.
+  - Management, `corp.whoami()` and `corp.secrets()` still go through the grant, or are refused.
+  - **Security:** a catalog that does not act for sessions refused every lookup in a session's statement. Now it
+    serves the node's secrets there, gated by acl's function categories, as the node's secrets already were for
+    users with a grant.
+  - Needs duckdb-ext-common v0.19.0. tresor, duckdb-acl and acl-otel move to it together.
+
 - **DuckDB v2.0.1** (specs/052): the pins follow DuckDB's v2.0 branch at its latest release, as the community
   repository builds - duckdb 8d78114, extension-ci-tools `v2.0-cyanoptera`, the test-only extensions at 2.0.1's
   commits. duckdb-acl, acl-otel and hugr-node move to it with tresor (one DuckDB in a server).

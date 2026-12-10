@@ -78,7 +78,7 @@ void WhoamiScan(ClientContext &context, TableFunctionInput &data, DataChunk &out
 	auto &bind = data.bind_data->Cast<WhoamiBindData>();
 	auto &session = *bind.session;
 	// under a duckdb-acl session: the session's user, through its grant - or the reason there is none
-	auto caller = bind.storage.CallerFor(&context);
+	auto caller = bind.storage.CallerFor(&context, CallerPurpose::MANAGE);
 	auto response = caller.Call("GET", "/v1/whoami"); // a refused grant throws, marked
 
 	if (response.status != 200) {

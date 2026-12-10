@@ -54,7 +54,7 @@ SELECT 'check:node ' || subject || '|' || coalesce(actor, 'NULL') FROM node.whoa
 SELECT 'check:node-lake ' || count(*) FROM which_secret('https://acl-lake.example/x', 'http') WHERE storage = 'node';
 
 -- tresor's own refusals of act_for_sessions() are audited (specs/015): none may be reached from a session
-SET tresor_audit_level = 'denied';
+SET tresor_audit_level = 'all';
 CALL enable_logging('tresor', storage := 'memory');
 -- the CLI warns once that logging moved, and its colour codes lead the next line: this one, not a check
 SELECT 'logging to memory';
@@ -69,10 +69,10 @@ SELECT acl_session_sql(handle, 'SELECT ''check:session-lake '' || name FROM c.la
 SELECT acl_session_sql(handle, 'SELECT ''check:acl-never '' || changed FROM node.act_for_sessions()') || ';' FROM h;
 .output
 .read @WORK@/under_session.sql
--- `of true`: the audit is visible here at all - the session's lookups in `owner` (which does not act) were
--- denied and logged; without any row the zero would prove nothing
-SELECT 'check:never-reached-tresor ' || count(*) FILTER (detail = 'act_for_sessions') || ' of '
-    || (count(*) > 0) FROM duckdb_logs_parsed('tresor') WHERE outcome = 'denied';
+-- `of true`: the audit is visible here at all - the session's statements were logged (its lookups, on the door's
+-- connection the node's: specs/056); without any row the zero would prove nothing
+SELECT 'check:never-reached-tresor ' || count(*) FILTER (detail = 'act_for_sessions' AND outcome = 'denied')
+    || ' of ' || (count(*) FILTER (acl_session IS NOT NULL AND acl_session <> '') > 0) FROM duckdb_logs_parsed('tresor');
 SELECT 'check:closed ' || acl_session_close(handle) FROM h;
 
 -- bob's session: the only tresor catalog is taken (the owner's attachment goes first), the service lets him

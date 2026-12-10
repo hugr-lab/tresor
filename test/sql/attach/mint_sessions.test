@@ -28,6 +28,16 @@ SELECT acl_stub_open('m1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PO
 statement ok
 SET acl_stub_session = 'm1';
 
+# outside acl's user context (a door's connection) the node computes, as without a session (specs/056)
+query I
+SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR LIKE 'S:client:etl:%:cba';
+----
+true
+
+# in the user's context: for the session's user, through its grant
+statement ok
+SET acl_stub_user_context = true;
+
 query I
 SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR LIKE 'S:alice:%:cba';
 ----

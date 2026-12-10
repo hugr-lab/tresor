@@ -1,6 +1,6 @@
 # Spec 056: delegation only in the user's context - the node's secrets on every other connection (acl spec 207, ACLC 4)
 
-- **Status**: accepted - waits for duckdb-ext-common's ACLC 4 tag
+- **Status**: implemented - duckdb-ext-common v0.19.0 (ACLC 4); merges with duckdb-acl #374 the same day
 - **Date**: 2026-12-10
 - **Author**: hugr lab
 - **Asked by**: duckdb-acl spec 207 (calls in the user's context). The owner, here, 2026-12-10: the user's secrets
@@ -65,9 +65,14 @@ sessions - a lookup gets the node's secrets, as without a session.
   - a secret a principal creates has the user as its writer;
   - an administrator manages through the node only as an administrator (spec 009);
   - `whoami()` answers the user.
-- **The contract** (duckdb-ext-common, ACLC 4): `AclSessionView` gains `bool user_context`. tresor re-pins
-  duckdb-ext-common to its tag, the same day as acl and acl-otel (ACLC 3 and 4 refuse each other; across them
-  `Reach` refuses and tresor refuses everything, as today).
+- **The contract** (duckdb-ext-common v0.19.0, ACLC 4): `AclSessionView` gains `bool user_context = false`.
+  tresor re-pins duckdb-ext-common to the tag the same day as acl and acl-otel; `scripts/ci/acl_checkout.sh` moves
+  to duckdb-acl #374's squash commit. ACLC 3 and 4 refuse each other: across them `Reach` refuses, and tresor
+  refuses everything, as today.
+- **Code:** `CallerFor(context, CallerPurpose)`. `USE` covers lookups, `GetSecretByName`, `duckdb_secrets()`,
+  httpfs's refresh, `corp.variable()` and `/mint`. `MANAGE` covers writes, drops, the grant functions, `whoami()`,
+  `secrets()`, `variables()` and variable writes. A USE outside the rule gets `Caller::as_node`: it goes as the
+  node, through the node's view, and keeps `acl_session`, `user` and the trace.
 - **acl_stub** (`test/extension/acl_stub`): a BOOLEAN setting `acl_stub_user_context` (default false), published
   with the session view.
 - **Protocol:** no normative change (under a grant `use` is the server's own already). A non-normative sentence in
@@ -93,21 +98,29 @@ sessions - a lookup gets the node's secrets, as without a session.
 
 ## Testing
 
-- `test/sql/attach/actor.test`, `act_for_sessions.test`, `variables.test`, `audit.test` (acl_stub), each with
-  `acl_stub_user_context` false and true:
-  - false:
-    - a lookup (static and dynamic), a variable and a computed parameter are the node's, with or without a grant
-      and with or without `ACT_FOR_SESSIONS`;
-    - the fake service sees the node's token with the statement's `traceparent` and `X-Correlation-Id`;
-    - events name the session's user;
-    - management and `whoami()` go through the grant, and are refused without one.
-  - true, with `ACT_FOR_SESSIONS`:
-    - everything goes through the grant, as today;
-    - without a grant, lookups find nothing and explicit calls are refused, never the node.
-  - true, without `ACT_FOR_SESSIONS`: lookups are the node's, and management is refused.
-- The existing assertions that a session gets nothing without a grant move to `user_context = true`.
-- `test/sql/reference_server/actor.test` and `test/acl/actor.sql` (real acl, Keycloak) follow acl's spec 207 build: a
-  door connection reads with the node's secrets, and an `acl_user_call` with the user's.
+- The fake service's `traced` secret (dynamic, never cached) reports `as_seen`, the subject the read went as: the
+  grant's user, or the node.
+- `test/sql/attach/actor.test` (acl_stub):
+  - under a session outside the user's context, `as_seen` is the node;
+  - with `acl_stub_user_context = true` it is alice, and the existing assertions of the delegated path run there;
+  - a user of another issuer, whose session has no grant, reads the node's secret outside the user's context and
+    nothing inside it;
+  - a catalog that does not act for sessions serves the node's descriptors even in the user's context, and refuses
+    `whoami()` and `secrets()`;
+  - `acl_stub_stamp` answers 4 (ACLC 4).
+- `variables.test`:
+  - `whoami_var` is `for:client:etl` outside the user's context and `for:alice` inside it;
+  - a session with no grant is refused inside it.
+- `mint_sessions.test`: the node computes outside the user's context, and the session's user inside it. The later
+  assertions, including the interrupted wait, run in the user's context.
+- `audit.test` passes unchanged: events under a session keep `acl_session` and `user` on the node's path too.
+- `test/sql/reference_server/actor.test` (Keycloak): the session's lookups run in the user's context, so the real
+  exchange and grant still serve them.
+- `test/acl/actor.sql` (real acl at #374):
+  - the session's door statements read as the node and still find `acl_lake`;
+  - the audit visibility check counts the session's logged events (`tresor_audit_level = 'all'`), since its lookups
+    in a catalog that does not act are no longer refusals;
+  - the user-context wiring with real acl is duckdb-acl spec 207's own test (a fake service reading the contract).
 
 ## Docs
 

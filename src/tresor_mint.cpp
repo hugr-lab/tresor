@@ -206,7 +206,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 		// whom it computes for is the statement's caller: between statements that would be the node
 		return Fail(error, ComputeErrorKind::DENIED, "tresor: computing " + what + ": no statement is running");
 	}
-	auto caller = CallerFor(&context);
+	auto caller = CallerFor(&context, CallerPurpose::USE);
 	if (!caller.session) {
 		return Fail(error, ComputeErrorKind::NOT_COMPUTED, "tresor: " + storage_name + " is detached");
 	}
