@@ -35,7 +35,9 @@ A server acting for users **never adds its own authority** to a user's request. 
 in a user's name carries the user's delegation grant. The service answers with the user's own grants,
 as for their own login, never the server's (specs/059), and passes management through only for a
 user who is an administrator, where its policy allows. A grant lets the server use what its user may
-until the session ends, so a service lets act only servers it trusts with that.
+until the session ends, so a service lets act only servers it trusts with that. The user's roles are
+those of the grant's exchange: when you offboard someone, also revoke their grants
+(`DELETE /v1/delegations?subject=…`).
 
 On a duckdb-acl node, tresor decides per statement, by what acl publishes on its connection (specs/056):
 - **Management in a session's statement goes through the session's grant, or is refused.** This covers writes,

@@ -535,7 +535,10 @@ session". The server adds none of its own rights to the user's:
   them, a claim of their token) is made for the grant's **user**, never for the server.
 
 A grant lets its server use, until it ends, what its user may use: a service lets act only servers it trusts with
-that, and caps a grant's `ttl` (a server revokes the grant when the session ends, below).
+that, and caps a grant's `ttl` (a server revokes the grant when the session ends, below). The user's principals are
+those of the exchange: a role taken away, or an account disabled, at the identity provider still counts through a
+live grant until it ends. Offboarding a user therefore also revokes their grants (central revocation,
+`DELETE /v1/delegations?subject=…`).
 
 Non-normative: a server MAY also serve a user's statement with its own identity, and no grant, where its own policy
 is the gate. The service then sees the server: its grants apply, and material that depends on the caller is made for
