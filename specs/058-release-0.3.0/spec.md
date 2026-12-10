@@ -63,6 +63,11 @@ shows the user's context end to end is the owner's call. A lookup refused in the
 an error (the owner's decision): an error there would fail every file lookup inside an `acl_user_call` while
 delegation is broken, those that need no tresor secret included.
 
+The owner had the tag wait for tresor-server's side of specs/059. tresor-server released it as 0.10.1 (its spec 043,
+conformance pinned at tresor 4175293), and the owner said release (2026-12-10). The demo's run of the user's context on
+tresor-server 0.10.1 follows: the duckdb-acl session's, once hugr-platform pins 0.10.1. The extension's code is
+3f5b948's, so hugr-node f530acb serves that run.
+
 ## Steps
 
 1. **This PR**: CHANGELOG's *Unreleased* becomes `[0.3.0] - 2026-12-10` and the compare links; the docs' status and
