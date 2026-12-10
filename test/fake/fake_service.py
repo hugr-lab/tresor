@@ -69,7 +69,7 @@ DEVICE_CHALLENGES = {}  # device code -> its PKCE challenge (S256)
 PERSON = {"subject": "alice", "name": "alice@corp.example", "roles": ["role:analysts", "group:sales"],
           "create": {"types": ["http", "s3"]}}
 # specs/025: who logs in when the IdP is asked to pick the account (prompt=select_account) - another person
-OTHER_PERSON = {"subject": "bob", "name": "Bob", "roles": ["role:analysts"], "create": []}
+OTHER_PERSON = {"subject": "bob", "name": "Bob", "roles": ["role:analysts"], "create": False}
 # ...who may not use alice_lake: a kept catalog that takes up bob's login must not serve it (specs/025)
 NOT_FOR_OTHER_PERSON = {"alice_lake"}
 SERVICE = {"subject": "client:etl", "roles": ["role:etl"], "create": True}
@@ -325,13 +325,13 @@ WRITES = {}  # secret name -> PUT / DELETE / PATCH the service received for it
 # tokens an acl node received from its users: meant for the node (never accepted by the service), exchanged
 # at the IdP by the etl client for tokens meant for the service
 NODE_TOKENS = {
-    "node-token-alice": {"subject": "alice", "roles": ["role:analysts"], "create": []},
-    "node-token-norefresh": {"subject": "alice", "roles": ["role:analysts"], "create": []},  # no refresh by exchange
-    "node-token-carol": {"subject": "carol", "roles": ["role:interns"], "create": []},  # the grant is refused
-    "node-token-erin": {"subject": "erin", "roles": ["role:analysts"], "create": []},  # a grant living 1 s
-    "node-token-slow": {"subject": "alice", "roles": ["role:analysts"], "create": []},  # exchanged after 3 s
-    "node-token-mallory": {"subject": "mallory", "roles": [], "create": []},  # exchanged for payroll-api
-    "node-token-frank": {"subject": "frank", "roles": ["role:analysts"], "create": []},  # specs/048: another user
+    "node-token-alice": {"subject": "alice", "roles": ["role:analysts"], "create": False},
+    "node-token-norefresh": {"subject": "alice", "roles": ["role:analysts"], "create": False},  # no refresh by exchange
+    "node-token-carol": {"subject": "carol", "roles": ["role:interns"], "create": False},  # the grant is refused
+    "node-token-erin": {"subject": "erin", "roles": ["role:analysts"], "create": False},  # a grant living 1 s
+    "node-token-slow": {"subject": "alice", "roles": ["role:analysts"], "create": False},  # exchanged after 3 s
+    "node-token-mallory": {"subject": "mallory", "roles": [], "create": False},  # exchanged for payroll-api
+    "node-token-frank": {"subject": "frank", "roles": ["role:analysts"], "create": False},  # specs/048: another user
 }
 REFUSED_NODE_TOKEN = "node-token-dave"  # the IdP refuses to exchange it
 GRANTS = {}  # grant id -> {"actor": subject, "user": identity, "expires": epoch}

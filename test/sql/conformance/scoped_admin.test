@@ -3,14 +3,12 @@
 # group: [conformance]
 
 # A service with scoped administrators names one for the suite: a client-credentials client of the conformance issuer
-# that administers the secret type `http` only and may give `use` to TRESOR_SCOPED_ADMIN_GRANTEE (a role: or group:).
-# The conformance client (TRESOR_CONFORMANCE_CLIENT_*) writes the secret of another type. The reference server has no
-# scoped administrators: there this file skips (tresor-server's conformance run sets these).
+# that administers the secret type `http` only. The conformance client (TRESOR_CONFORMANCE_CLIENT_*), a full
+# administrator, writes the secret of another type and cleans up. The reference server has no scoped administrators:
+# there this file skips (tresor-server's conformance run sets these).
 require-env TRESOR_SCOPED_ADMIN_CLIENT_ID
 
 require-env TRESOR_SCOPED_ADMIN_CLIENT_SECRET
-
-require-env TRESOR_SCOPED_ADMIN_GRANTEE
 
 require-env TRESOR_CONFORMANCE_HOST
 
@@ -47,19 +45,23 @@ statement ok
 ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS scoped (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE},
     SECRET 'conformance_scoped_login');
 
+# a failed run may have left any of these, of any type: the full administrator clears them
+statement ok
+DROP PERSISTENT SECRET IF EXISTS conformance_scoped FROM svc;
+
+statement ok
+DROP PERSISTENT SECRET IF EXISTS conformance_scoped_s3 FROM svc;
+
+statement ok
+DROP PERSISTENT SECRET IF EXISTS conformance_scoped_other FROM svc;
+
 # whoami: permissions.create is {"types": ["http"]}
 query I
 SELECT can_create FROM scoped.whoami();
 ----
 [http]
 
-statement ok
-DROP PERSISTENT SECRET IF EXISTS conformance_scoped FROM scoped;
-
-statement ok
-DROP PERSISTENT SECRET IF EXISTS conformance_scoped_other FROM svc;
-
-# a secret of its type: created, and it holds the management verbs on it
+# a secret of its type: created; it holds update, never grant
 statement ok
 CREATE PERSISTENT SECRET conformance_scoped IN scoped (TYPE http, SCOPE 'https://conformance-scoped.invalid',
     BEARER_TOKEN 'conformance');
@@ -68,7 +70,18 @@ query III
 SELECT type, list_contains(permissions, 'update'), list_contains(permissions, 'grant')
 FROM scoped.secrets() WHERE name = 'conformance_scoped';
 ----
-http	true	true
+http	true	false
+
+query I
+SELECT comment FROM scoped.annotate_secret('conformance_scoped', 'written by a scoped administrator');
+----
+written by a scoped administrator
+
+# no grant: neither listing a secret's grants nor giving use
+statement error
+SELECT * FROM scoped.grant_secret('conformance_scoped', 'role:conformance_readers', ['use']);
+----
+<REGEX>:.*you may not (list the grants of|grant on) the secret conformance_scoped.*
 
 # a secret of another type: refused
 statement error
@@ -109,17 +122,7 @@ CALL scoped.set_variable('conformance_scoped_var', 'v');
 ----
 <REGEX>:.*(you may not set the variable conformance_scoped_var|does not hold variables).*
 
-# use, given to the principal it may give it to, on a secret of its type
-query II
-SELECT principal, verbs FROM scoped.grant_secret('conformance_scoped', '{TRESOR_SCOPED_ADMIN_GRANTEE}', ['use']);
-----
-{TRESOR_SCOPED_ADMIN_GRANTEE}	[use]
-
-query I
-SELECT count(*) FROM scoped.grants('conformance_scoped') WHERE principal = '{TRESOR_SCOPED_ADMIN_GRANTEE}';
-----
-1
-
+# it deletes a secret of its type
 statement ok
 DROP PERSISTENT SECRET conformance_scoped FROM scoped;
 
