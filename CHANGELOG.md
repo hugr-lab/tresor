@@ -21,7 +21,8 @@ All notable changes to tresor are documented here. The format follows
     secrets of those types, and grants nothing.
   - `whoami`'s `permissions.create` is then `{"types": [...]}`, and `corp.whoami()` shows those types in
     `can_create`.
-  - A service may keep references and computed parameters from such an administrator.
+  - A service may keep references and computed parameters from such an administrator. It may also keep a secret of
+    its types that carries a grant, which is a full administrator's act.
   - A service may give `use` by rules of its own (tresor-server: `use` on a secret type). The rule holds for every
     secret of the type, shows in a descriptor's `permissions`, and is not a grant.
   - Conformance files for a service with scoped administrators, gated on `TRESOR_SCOPED_ADMIN_*`.

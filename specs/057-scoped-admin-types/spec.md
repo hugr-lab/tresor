@@ -52,7 +52,12 @@ shows in a descriptor's `permissions`, never among the secret's grants. tresor s
   - a replace stays within its types (`403 no_verb`);
   - a service MAY keep references (`ref+…`), computed parameters (`mint+…`) and its own types from it. The limit is
     checked before the value's syntax (`403 no_verb`, whatever the reference), and such a secret is not its to
-    manage.
+    manage;
+  - a service MAY keep from it a secret of its types that carries a grant, since grants are a full administrator's
+    act. Its `update`, `delete` and `annotate` are then `403 no_verb`, or `404` where it holds no verb on the
+    secret, and the descriptor does not list them. This was added after the merge of #111: tresor-server's review
+    found that otherwise a scoped administrator could replace the material of a secret a full administrator had
+    granted to others.
 - **The verbs table:** `create` includes the scoped administrator, `use` includes a rule's principals, and `grant`
   is never a scoped administrator's.
 - "**`use` comes from a grant, or from a service's rule**"; creating a secret still implies no `use`.

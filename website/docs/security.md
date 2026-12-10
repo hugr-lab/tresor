@@ -24,7 +24,8 @@ things beyond roles:
 - **Only administrators manage.** Users do not create or share secrets in the service, so nobody
   but an administrator can put a secret where others' lookups find it (no planting).
   - An administrator scoped to some secret types writes only secrets of those types, which no other type's lookup
-    picks. It grants nothing, so it cannot widen who uses them.
+    picks. It grants nothing, so it cannot widen who uses them. A service may also keep from it the secrets an
+    administrator granted (tresor-server does), so it cannot change what others were given.
   - A service may keep references from it (tresor-server does): a reference is resolved with the service's own
     identity, so it could reach what other administrators keep.
 

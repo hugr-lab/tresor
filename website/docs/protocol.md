@@ -413,6 +413,9 @@ principals are administrators is the service's configuration.
   value's syntax: such a write is `403 no_verb`, whatever the reference.
 - A secret holding such material is then not the scoped administrator's to manage either. `update`, `delete` and
   `annotate` on it are `403 no_verb`, though its descriptor may list them ([Descriptor](#descriptor)).
+- A service MAY also keep a secret of its types that carries a grant from a scoped administrator, since grants are a
+  full administrator's act. `update`, `delete` and `annotate` on it are `403 no_verb`, or `404` where it holds no verb
+  on the secret, as for any secret. Its descriptor does not list them.
 
 | Verb | Level | Held by |
 | --- | --- | --- |
