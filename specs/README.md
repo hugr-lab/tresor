@@ -75,5 +75,5 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [055](055-correlation-id/spec.md) | the statement's correlation id on the wire - `X-Correlation-Id`, a second optional trace header | implemented |
 | [056](056-user-context/spec.md) | delegation only in acl's user context - the node's secrets on every other connection (duckdb-acl spec 207, ACLC 4) | implemented (amended by 059) |
 | [057](057-scoped-admin-types/spec.md) | administrators scoped by secret type - `permissions.create` `{"types": [...]}`, no `grant`; and `use` a service gives by its own rules | implemented (amended by 059) |
-| [058](058-release-0.3.0/spec.md) | tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id | accepted |
+| [058](058-release-0.3.0/spec.md) | tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id | released |
 | [059](059-delegated-use-user/spec.md) | under a delegation grant `use` is the user's own - never the server's (the protocol's Delegation) | implemented |
