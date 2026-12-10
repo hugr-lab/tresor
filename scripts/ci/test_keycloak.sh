@@ -285,6 +285,7 @@ if [ -n "${TRESOR_ACL_EXTENSION:-}" ]; then
 		'^check:opened true$'
 		'^check:session [0-9a-f-]{36}\|client:acl-node$'
 		'^check:session-lake acl_lake$'
+		'^check:session-door-lake acl_door_lake$'
 		'^check:never-reached-tresor 0 of true$'
 		'^check:closed true$'
 		'^check:admin-made 1$'
@@ -312,7 +313,7 @@ if [ -n "${TRESOR_ACL_EXTENSION:-}" ]; then
 		acl_ok=0
 	}
 	if [ "$acl_ok" = 1 ]; then
-		echo "test_keycloak: with duckdb-acl, a session's statements ran as its user, and its grant was revoked;" \
+		echo "test_keycloak: with duckdb-acl, a session's statements were served, its lookups as the node, and its grant was revoked;" \
 			"an admin managed secrets through the node, a user who is none could not;" \
 			"act_for_sessions() under a session stopped by acl's never set"
 	else

@@ -103,7 +103,8 @@ CALL corp.act_for_sessions(session_grant_wait := 7);
 ----
 already acts for duckdb-acl sessions, with other options
 
-# a session opened now: its user's statements go through its grant
+# a session opened now: its user's statements go through its grant - whoami always, a lookup in acl's user context
+# (elsewhere the node's, specs/056)
 query I
 SELECT acl_stub_open('s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
 ----
@@ -111,6 +112,9 @@ SELECT acl_stub_open('s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PO
 
 statement ok
 SET acl_stub_session = 's1';
+
+statement ok
+SET acl_stub_user_context = true;
 
 query II
 SELECT subject, actor FROM corp.whoami();
@@ -130,6 +134,9 @@ statement error
 SELECT * FROM corp.whoami();
 ----
 opened before this catalog acted for sessions
+
+statement ok
+SET acl_stub_user_context = false;
 
 statement ok
 SET acl_stub_session = '';

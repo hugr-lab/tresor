@@ -102,7 +102,7 @@ statement ok
 SET acl_stub_session = 'm1';
 
 query I
-SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR <> getvariable('alice_first');
+SELECT v LIKE 'S:alice:%:cba' AND v <> getvariable('alice_first') FROM (SELECT corp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR AS v);
 ----
 true
 

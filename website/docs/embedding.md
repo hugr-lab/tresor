@@ -37,7 +37,7 @@ be the same 2.0 release (2.0.1 today, the one the community repository builds fo
 | A person, on their own machine (a desktop tool, a notebook) | `ATTACH` opens the browser once. The login is remembered in the OS keychain, so the next process of the same person asks nothing. | [From DuckDB UI, Python and IDEs](./clients.md) |
 | A person the application has already logged in (it holds their OIDC tokens) | The application hands tresor its **access token** for the service, and each renewed one: `tresor_web_token`. No second login. | below |
 | The application itself (a job, a service, a backend's own data) | Its own identity: a `tresor` secret with `FLOW 'client_credentials'`, `'federated'` (Kubernetes, GitHub Actions) or `'managed_identity'`. | [Pipelines](./pipelines.md) |
-| A server that queries for many users | Each user's query runs with that user's rights: a [duckdb-acl](https://github.com/hugr-lab/duckdb-acl) node with `ACT_FOR_SESSIONS`, or one DuckDB instance per user with that user's token. Never one attached catalog shared by many users. | [Acting for users](./concepts.md#acting-for-users) |
+| A server that queries for many users | A [duckdb-acl](https://github.com/hugr-lab/duckdb-acl) node: acl decides what each user may run, the node reads with its own secrets, and with `ACT_FOR_SESSIONS` the calls acl runs in a user's context use that user's own. Or one DuckDB instance per user with that user's token. Never one attached catalog shared by many users without acl. | [Acting for users](./concepts.md#acting-for-users) |
 
 ## The application's own login: `tresor_web_token`
 

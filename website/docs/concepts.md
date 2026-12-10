@@ -93,9 +93,10 @@ ATTACH 'quack:corp.duck' AS remote (TYPE quack);   -- its secret comes from corp
 An administrator stores such a secret with a parameter the service generates on every read, a
 token for the downstream audience (the reference server and tresor-server write it
 `mint+exchange://<audience>`, [generated parameters](./reference-server.md#generated-parameters)).
-You then get a fresh token of **your own** for it, minted by the identity provider. Through a node
-acting for your session, you still get a token of your own, never the node's. tresor caches it until
-shortly before it expires.
+You then get a fresh token of **your own** for it, minted by the identity provider. Through a duckdb-acl
+node acting for your session, you get a token of your own in a call acl runs in your context
+(`acl_user_call`, a reader granted `AS USER`). Everywhere else the node reads with its own secrets, and
+the token is the node's (specs/056). tresor caches it until shortly before it expires.
 
 ### On a duckdb-acl node
 
@@ -145,7 +146,7 @@ users, have no grant, yet read what acl lets them read.
 
 What goes through the grant never runs with the node's bare identity: it goes through the grant or not at all. If
 the grant is still pending, it waits up to `SESSION_GRANT_WAIT` seconds (10 by default). If the exchange or the
-grant failed, lookups in `corp` find nothing and explicit calls fail with the reason.
+grant failed, lookups in the user's context find nothing and explicit calls fail with the reason.
 
 | Option | Default | |
 | --- | --- | --- |

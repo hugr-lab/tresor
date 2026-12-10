@@ -1330,8 +1330,7 @@ string TresorSecretStorage::ServiceName(const Caller &caller, const string &name
 unique_ptr<SecretEntry> TresorSecretStorage::StoreSecret(unique_ptr<const BaseSecret> secret,
                                                          OnCreateConflict on_conflict,
                                                          optional_ptr<CatalogTransaction> transaction) {
-	auto caller = CallerOf(transaction, CallerPurpose::MANAGE);
-	if (!caller.session) {
+	if (!Current()) {
 		throw InvalidInputException("tresor: %s is detached", storage_name);
 	}
 	auto key_value = dynamic_cast<const KeyValueSecret *>(secret.get());
@@ -1340,8 +1339,13 @@ unique_ptr<SecretEntry> TresorSecretStorage::StoreSecret(unique_ptr<const BaseSe
 	}
 	if (secret->GetProvider() == Identifier("tresor")) {
 		// httpfs's REFRESH auto re-created a service secret through the tresor provider, which fetched it
-		// from the service (and cached it): a refresh, not a write - nothing goes back
+		// from the service (and cached it): a refresh, not a write - nothing goes back, and no caller is asked for
+		// (a session's MANAGE caller would wait for its grant, specs/056)
 		return make_uniq<SecretEntry>(EntryOf(secret->Clone()));
+	}
+	auto caller = CallerOf(transaction, CallerPurpose::MANAGE);
+	if (!caller.session) {
+		throw InvalidInputException("tresor: %s is detached", storage_name);
 	}
 	// a name the protocol lets a service refuse is never written (specs/016): checked first, before any request -
 	// even the listing that finds an existing spelling - and also where a permissive service holds one already
