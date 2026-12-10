@@ -41,7 +41,8 @@ the docs (security.md, embedding.md) and the owner meant the user's own there.
   is `actor_not_allowed` only when the actor policy does not list the verb; a verb it lists that the user does not
   hold is `no_verb`, as without a grant (protocol.md's Actors says so).
 - **The client**: no change. tresor carries the grant; which grants apply is the service's.
-- **tresor-server**: the same rule (its spec, its session), with its use-by-type rules naming the user's principals.
+- **tresor-server**: the same rule (its spec 043, released in v0.10.1), with its use-by-type rules naming the user's
+  principals.
 
 ## Enforcement & security
 

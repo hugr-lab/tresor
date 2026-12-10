@@ -10,7 +10,8 @@ All notable changes to tresor are documented here. The format follows
 ## [0.3.0] - 2026-12-10
 
 For DuckDB v2.0.1. On a duckdb-acl node it needs duckdb-acl with the `acl_connection` contract 4 (duckdb-ext-common
-v0.19.0). tresor-server serves type-scoped administrators, use-by-type rules and `X-Correlation-Id` from 0.10.0.
+v0.19.0). tresor-server serves type-scoped administrators, use-by-type rules and `X-Correlation-Id` from 0.10.0,
+and the user's own `use` under a delegation grant (specs/059) from 0.10.1.
 
 ### Added
 
