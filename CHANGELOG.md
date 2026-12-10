@@ -7,6 +7,11 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+For DuckDB v2.0.1. On a duckdb-acl node it needs duckdb-acl with the `acl_connection` contract 4 (duckdb-ext-common
+v0.19.0). tresor-server serves type-scoped administrators, use-by-type rules and `X-Correlation-Id` from 0.10.0.
+
 ### Added
 
 - **The node's own calls in the statement's trace** (specs/054, duckdb-acl spec 204): work the node does as itself
@@ -221,7 +226,8 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hugr-lab/tresor/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hugr-lab/tresor/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hugr-lab/tresor/releases/tag/v0.1.0
