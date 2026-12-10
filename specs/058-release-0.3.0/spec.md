@@ -61,12 +61,14 @@ The duckdb-acl session ran hugr-demo on minikube with hugr-platform ab5f774, hug
     analyst_a's `acl_user_call` read the test's file server with analyst_a's own secret (`use` granted to
     `role:analyst_a`), and the call's `AS USER` routing held. analyst_b, with no secret of its own, got the file
     server's `401`: in its user context no http secret matched the scope, and the node's secret (granted to
-    `group:hugr-nodes`) was not used. The three nodes' logs show no failed revocation, the tresor-server rollout
-    included. After a restart of the nodes (acl-otel's settings), a second run passed the same way, and tresor's
-    events reached the collector: grants obtained and revoked, analyst_a's lookups, logins. analyst_b's call has
-    none: no secret of its own matched the scope, so nothing was looked up, and no error is told. Under the load
-    test, a cookieless per-call session that ended before its grant arrived shows only `revoked`: the grant is
-    revoked unused, and `obtained` is not told (tresor_actor.cpp); the service saw as many grants as revocations.
+    `group:hugr-nodes`) was not used. The three nodes' logs show no unanswered revocation ("did not answer the
+    revocation"), since their start, the tresor-server rollout included. After a restart of the nodes (acl-otel's
+    settings), a second run passed the same way, and tresor's events reached the collector: grants obtained and
+    revoked, analyst_a's lookups, logins. analyst_b's call has none: no secret of its own matched the scope, so no
+    material was fetched, no `lookup` event is told, and no error. The users' nodes also served a load test of
+    cookieless per-call sessions; the collector had 1789 `obtained` against 6959 `revoked`, while tresor-server saw
+    6975 `POST` and 6975 `DELETE /v1/delegations`. A session that ended while its grant was being obtained shows only
+    `revoked`: the grant is revoked unused, and `obtained` is not told (tresor_actor.cpp).
 
 After the first run the owner accepted the release with the native user's sign-in and the user's context not yet
 shown: nothing failed in tresor's code. Whether the tag waits for tresor-server's side of specs/059 and a run that
