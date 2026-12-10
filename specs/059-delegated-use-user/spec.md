@@ -36,7 +36,10 @@ the docs (security.md, embedding.md) and the owner meant the user's own there.
 - **The version stays 1.** Delegation is optional (`capabilities.delegation`), and its only client is tresor on a
   duckdb-acl node, which moves with its service. The banner names this one change.
 - **The reference server**: `verbs()` under a grant checks the user's principals (it checked the actor's), through
-  an actor whose policy lists `use`. `Caller.ActorPrincipals` goes.
+  an actor whose policy lists `use`. At the grant's exchange the tokens it mints ahead are those of the secrets the
+  user may use (`mintAtGrant`, which looked at the actor's). `Caller.ActorPrincipals` goes. A refusal under a grant
+  is `actor_not_allowed` only when the actor policy does not list the verb; a verb it lists that the user does not
+  hold is `no_verb`, as without a grant (protocol.md's Actors says so).
 - **The client**: no change. tresor carries the grant; which grants apply is the service's.
 - **tresor-server**: the same rule (its spec, its session), with its use-by-type rules naming the user's principals.
 
@@ -57,7 +60,10 @@ the docs (security.md, embedding.md) and the owner meant the user's own there.
 
 - The reference server's Go tests (`delegation_test.go`, `minted_test.go`, `unwrap_test.go`): under a grant the
   user's own secret is served and the node's is `404`; a user without roles gets nothing through the node; a minted
-  token is the user's; management probes on a secret both may use are `403 actor_not_allowed`.
+  token is the user's, and one granted to the user only is minted at the exchange and renewed after the subject
+  token is gone; the listing and variables are the user's; an actor whose policy lacks `use` passes none (`404`);
+  an admin without `use` through a node that passes it gets `no_verb`; management probes through a node that may
+  not pass them are `403 actor_not_allowed`.
 - `test/sql/reference_server/actor.test` (Keycloak): the demo's case - two secrets with one scope, the node's and
   alice's. As itself the node finds its own; in alice's session, outside acl's user context, the node's; in her
   context, hers, and `corp.secrets()` lists no secret of the node's.

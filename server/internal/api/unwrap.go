@@ -516,7 +516,7 @@ type mintRequest struct {
 	Context   map[string]json.RawMessage `json:"context"`
 }
 
-// mintSecret is POST /v1/secrets/{name}/mint: `use` as for the material (under a delegation grant the server's
+// mintSecret is POST /v1/secrets/{name}/mint: `use` as for the material (under a delegation grant the user's
 // own), a param whose value is the reference mint+<operation>://… to the request's operation (any other is 404), and
 // the operation's value for the input - or the one invalid_input. No cache_ttl: every use is a request, so a revoked grant fails the next.
 func (s *Server) mintSecret(w http.ResponseWriter, r *http.Request) {

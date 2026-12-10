@@ -71,12 +71,12 @@ login ([Pipelines](./pipelines.md)).
 ## Acting for users
 
 A server (a DuckDB node behind a gateway, a data platform) runs statements **for** its users. It
-holds a role of its own, and an administrator grants that role what the server serves: its lake,
-its catalogs, its databases. When a user's session opens, the server obtains a **delegation grant**
-for them. Through it:
-- **the user gets exactly the server's secrets** for the statements the server runs for them, and
-  nothing more. The server never adds the user's rights to its own, nor its own to the user's
-  beyond what an administrator granted it;
+holds a role of its own, and an administrator grants that role what the server reads as itself: its
+lake, its catalogs, its databases. When a user's session opens, the server obtains a **delegation
+grant** for them. Through it:
+- **the user gets exactly their own secrets**, as with their own login, for the statements the
+  server runs for them (specs/059). Nothing granted to the server passes to its users: what the
+  server reads as itself it reads without the grant;
 - **an administrator can manage through the server:** only a user who is an administrator, and only
   what the service's policy lets that server pass on.
 
@@ -140,7 +140,9 @@ When a user's acl session opens, tresor:
      the user.
 4. revokes the grant when the session ends.
 
-Every other lookup of a session's statement is the node's, as for any client (specs/056). That includes a door's
+`corp.secrets()` therefore lists the user's own secrets in every statement of a session, while a lookup outside the
+user's context reads the node's. Every other lookup of a session's statement is the node's, as for any client
+(specs/056). That includes a door's
 connection, DuckLake's data files, attached sources, a reader granted the ordinary way, and anything in a catalog
 that does not act for sessions. A user is granted once, in acl. Users of another identity provider, and acl's native
 users, have no grant, yet read what acl lets them read.

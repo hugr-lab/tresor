@@ -20,7 +20,8 @@ things beyond roles:
   revoking the person at the identity provider revokes the access.
 - **Use without seeing**, through a server: an administrator grants a secret to a server's role, and
   the server uses it for its users' statements while they never receive it. The production password
-  stays on the server, and every use is audited under the user's name.
+  stays on the server. A use through a user's delegation grant is audited under the user's name; a
+  use the server makes as itself, under the server's, joined to the user by the statement's trace.
 - **Only administrators manage.** Users do not create or share secrets in the service, so nobody
   but an administrator can put a secret where others' lookups find it (no planting).
   - An administrator scoped to some secret types writes only secrets of those types, which no other type's lookup

@@ -259,10 +259,19 @@ func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// refuse answers a missing verb: under a grant it is the actor policy's (a server uses only what it was
-// granted, and passes on management only for admins, as its policy lists), otherwise no_verb.
+// refusalKind is a missing verb's problem type: under a grant, actor_not_allowed when the actor policy does not let
+// this server pass the verb on; otherwise the user's roles do not hold it (specs/059: the user's use, an admin's
+// management), no_verb, as without a grant.
+func (s *Server) refusalKind(c *auth.Caller, verb string) string {
+	if c.Actor != "" && !slices.Contains(s.actorVerbs(c.Actor, c.ActorIssuer), verb) {
+		return "actor_not_allowed"
+	}
+	return "no_verb"
+}
+
+// refuse answers a missing verb, of the type refusalKind gives.
 func (s *Server) refuse(w http.ResponseWriter, c *auth.Caller, verb string) {
-	if c.Actor != "" {
+	if s.refusalKind(c, verb) == "actor_not_allowed" {
 		problem(w, http.StatusForbidden, "actor_not_allowed", "this server may not "+verb+" for users")
 		return
 	}

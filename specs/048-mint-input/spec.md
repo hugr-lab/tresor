@@ -1,6 +1,7 @@
 # Spec 048: a computed parameter - a value the secrets service computes from the caller's bytes (a backup key's unwrap)
 
-- **Status**: implemented (2026-11-28; with duckdb-ext-common v0.17.0)
+- **Status**: implemented (2026-11-28; with duckdb-ext-common v0.17.0); under a delegation grant the mint's `use` is
+  the user's own (amended by 059)
 - **Date**: 2026-11-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-11-28, through mssql-extension's spec 087 follow-up): an `mssql_backup_key`'s private

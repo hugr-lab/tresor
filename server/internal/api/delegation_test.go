@@ -134,6 +134,12 @@ func TestDelegation(t *testing.T) {
 		}
 	}
 
+	// the node may pass create on; alice holds no admin role: hers is the refusal (no_verb), not the node's
+	if r := f.do("PUT", "/v1/secrets/by_alice", adminNode, s3Secret, "Delegation", viaAlice); r.status != 403 ||
+		r.problemType(t) != "no_verb" {
+		t.Fatalf("a create by a user who is no admin, through a node that passes create: %d %s", r.status, r.body)
+	}
+
 	// a grant cannot mint grants
 	if r := f.do("POST", "/v1/delegations", node, `{"subject_token":"`+f.carol+`"}`, "Delegation", aliceGrant); r.status != 403 {
 		t.Fatalf("an exchange under a grant: %d", r.status)
@@ -214,13 +220,45 @@ func TestUnderAGrant(t *testing.T) {
 	node := f.idp.Service(t, "duckdb-secrets", "node", "nodes")
 	f.do("PUT", "/v1/secrets/lent", f.etl, s3Secret)
 	f.do("PUT", "/v1/secrets/lent/grants/n", f.etl, `{"principal":"role:nodes","verbs":["use"]}`)
+	f.do("PUT", "/v1/secrets/lent/grants/a", f.etl, `{"principal":"role:analysts","verbs":["use"]}`)
 	g, _ := f.grantFor(node, f.alice)
 	var list []map[string]any
 	_ = json.Unmarshal(f.do("GET", "/v1/secrets", node, "", "Delegation", g).body, &list)
+	if len(list) != 1 || list[0]["name"] != "lent" {
+		t.Fatalf("alice's listing through the node: %v", list)
+	}
 	for _, d := range list {
 		if d["permissions"] == nil {
 			t.Fatalf("permissions null: %v", d)
 		}
+	}
+	// variables follow the same rule (specs/059): the user's, never the node's
+	f.do("PUT", "/v1/variables/hers", f.admin, `{"value":"for-alice"}`)
+	f.do("PUT", "/v1/variables/hers/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
+	f.do("PUT", "/v1/variables/nodes", f.admin, `{"value":"for-nodes"}`)
+	f.do("PUT", "/v1/variables/nodes/grants/n", f.admin, `{"principal":"role:nodes","verbs":["use"]}`)
+	if r := f.do("GET", "/v1/variables/hers", node, "", "Delegation", g); r.status != 200 {
+		t.Fatalf("alice's variable through the node: %d %s", r.status, r.body)
+	}
+	if r := f.do("GET", "/v1/variables/nodes", node, "", "Delegation", g); r.status != 404 {
+		t.Fatalf("the node's variable for alice: %d %s", r.status, r.body)
+	}
+	if r := f.do("GET", "/v1/variables/nodes", node, ""); r.status != 200 {
+		t.Fatalf("the node's variable, as itself: %d %s", r.status, r.body)
+	}
+	// use passes only through an actor whose policy lists it: create-node's does not
+	createNode := f.idp.Service(t, "duckdb-secrets", "create-node")
+	cg, _ := f.grantFor(createNode, f.alice)
+	if r := f.do("GET", "/v1/secrets/lent", createNode, "", "Delegation", cg); r.status != 404 {
+		t.Fatalf("alice's own through an actor without use: %d %s", r.status, r.body)
+	}
+	// a secret an admin manages without holding use: through a node that passes use, the refusal is the user's
+	// (no_verb), not the node's
+	adminNode := f.idp.Service(t, "duckdb-secrets", "admin-node")
+	ag, _ := f.grantFor(adminNode, f.admin)
+	if r := f.do("GET", "/v1/secrets/lent", adminNode, "", "Delegation", ag); r.status != 403 ||
+		r.problemType(t) != "no_verb" {
+		t.Fatalf("an admin without use, through a node that passes use: %d %s", r.status, r.body)
 	}
 	// expiry: move the server's clock past the grant
 	f.srv.now = func() time.Time { return time.Now().Add(2 * time.Hour) }

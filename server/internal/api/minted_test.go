@@ -88,6 +88,27 @@ func TestMintedDirect(t *testing.T) {
 	}
 }
 
+// a token_exchange secret granted to the user only (specs/059): minted for her at the grant's exchange, and renewed
+// from its refresh token after the subject token is gone - not only lazily while the subject token lives
+func TestMintedUserOnlyUnderGrant(t *testing.T) {
+	f := newFixture(t, "")
+	node := f.idp.Service(t, "duckdb-secrets", "node", "nodes")
+	f.do("PUT", "/v1/secrets/hers", f.admin, strings.Replace(mintedSecret, "echo-api", "hers-api", 1))
+	f.do("PUT", "/v1/secrets/hers/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
+	g, r := f.grantFor(node, f.alice)
+	if g == "" {
+		t.Fatalf("exchange: %d %s", r.status, r.body)
+	}
+	if f.idp.Exchanges != 1 {
+		t.Fatalf("minted at the grant's exchange: %d exchanges", f.idp.Exchanges)
+	}
+	f.srv.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
+	if r := f.do("GET", "/v1/secrets/hers", node, "", "Delegation", g); r.status != 200 ||
+		claimsOf(t, r.json(t)["params"].(map[string]any)["bearer_token"].(string))["sub"] != "alice-id" {
+		t.Fatalf("after the subject token: %d %s", r.status, r.body)
+	}
+}
+
 // under a delegation grant the token is the grant's user's - minted at the exchange with a refresh token,
 // renewed from it - never the server's
 func TestMintedUnderGrant(t *testing.T) {

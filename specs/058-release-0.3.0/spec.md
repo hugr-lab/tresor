@@ -50,6 +50,9 @@ The duckdb-acl session ran hugr-demo on minikube with hugr-platform ab5f774, hug
     call ran in the user's context through the grant - and read with the node's secret. tresor-server judged the
     delegated read by the node's roles, as protocol.md's Delegation then said ("`use` is the server's own"). The
     owner chose the user's own grants instead: specs/059, in this release.
+  - On hugr-node f530acb with the realm allowing the exchange, every session obtained its grant (no `session_grant`
+    failure), the native user's sign-in at another node and the read with acl's grant alone passed again, and
+    tresor's events reached the collector through acl-otel.
   - tresor's `session_grant` and `lookup` events report such a refusal, but only to a listener: acl-otel had no
     endpoint on the demo. The demo checks `tresor.events{kind=session_grant,outcome=error}` once it has delegation
     and an OTLP receiver.

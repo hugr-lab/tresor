@@ -1,6 +1,7 @@
 # Spec 045: the architecture as of 0.1 - what tresor is after specs 002-044
 
-- **Status**: accepted
+- **Status**: accepted; a snapshot of 0.1 - since specs/056 and 059, a grant serves management and acl's user context,
+  and under it `use` is the user's own
 - **Date**: 2026-10-29
 - **Author**: hugr lab
 - **Asked by**: a design review (2026-10-29): spec 001, which every reader is sent to first, still describes

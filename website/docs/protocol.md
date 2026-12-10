@@ -8,9 +8,10 @@ title: Protocol — duckdb-secrets/1
 :::info Version 1
 This is version 1 of `duckdb-secrets`, normative since tresor 0.1.0 (2026-10-22). An addition that
 a client or a service may ignore - an optional field, an optional resource a service advertises in
-its discovery - keeps the version; any other change is a new version. One change kept it: under a
-[delegation grant](#delegation) `use` is the user's own since tresor 0.3.0 (specs/059), no longer
-the server's - a rule of the optional delegation only, between a duckdb-acl node and its service.
+its discovery - keeps the version; any other change is a new version. One change kept it: since
+2026-12-10 `use` under a [delegation grant](#delegation) is the user's own, no longer the server's
+(tresor specs/059) - a rule of the optional delegation only, whose one client acts for a duckdb-acl
+node and moves with its service.
 :::
 
 A **secrets service** is any HTTPS server that implements this page. How it stores secrets, how it
@@ -514,8 +515,8 @@ secret: it takes no part in a secret lookup, and a client reads it only by name.
     when it cannot read the field. A value already expired is served for this read and not kept.
   - Optional both ways: a client that does not know the field ignores it, and a service that does not
     send it is complete.
-- **`use` comes only from a grant**, as for a secret. Under a delegation grant, a server reads with
-  the user's own grants, and passes management on for administrators only.
+- **`use` comes only from a grant or a service's rule**, as for a secret. Under a delegation grant, a
+  server reads with the user's own, and passes management on for administrators only.
 
 ## Delegation
 
@@ -534,7 +535,7 @@ session". The server adds none of its own rights to the user's:
   them, a claim of their token) is made for the grant's **user**, never for the server.
 
 A grant lets its server use, until it ends, what its user may use: a service lets act only servers it trusts with
-that, caps a grant's `ttl`, and the server revokes it when the session ends (below).
+that, and caps a grant's `ttl` (a server revokes the grant when the session ends, below).
 
 Non-normative: a server MAY also serve a user's statement with its own identity, and no grant, where its own policy
 is the gate. The service then sees the server: its grants apply, and material that depends on the caller is made for
@@ -544,9 +545,10 @@ context (the user's own secrets there), and reads everything else as the node. T
 
 ### Actors
 
-A service decides which servers may act for users at all (`client:` principals), and which
-management verbs each may pass on for administrators. Everything else is `403 actor_not_allowed`:
-a server that may not act, or not for the verb at hand.
+A service decides which servers may act for users at all (`client:` principals), whether each may
+pass on `use` (the user's own), and which management verbs each may pass on for administrators. A
+server that may not act, or not for the verb at hand, is `403 actor_not_allowed`; a verb the server
+may pass on that the user does not hold is `403 no_verb`, as without a grant.
 
 ### Acting for a user
 
