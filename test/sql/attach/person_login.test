@@ -19,7 +19,7 @@ ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}' AS corp (INSECURE_HTTP true, LOGIN 
 query IIIIIII
 SELECT service, issuer, subject, roles, actor, can_create, login FROM corp.whoami();
 ----
-http://127.0.0.1:{TRESOR_TEST_PORT}	http://127.0.0.1:{TRESOR_TEST_PORT}/idp	alice	['role:analysts', 'group:sales']	NULL	[team_a_*]	browser
+http://127.0.0.1:{TRESOR_TEST_PORT}	http://127.0.0.1:{TRESOR_TEST_PORT}/idp	alice	['role:analysts', 'group:sales']	NULL	[http, s3]	browser
 
 query I
 SELECT expires_at = TIMESTAMPTZ '2030-01-01 00:00:00+00' FROM corp.whoami();

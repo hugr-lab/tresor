@@ -75,6 +75,12 @@ policy:
 # cors_origins: [https://app.corp.example]   # web pages whose DuckDB-wasm calls the API (tresor specs/020)
 ```
 
+**What it leaves out.** The protocol's optional parts that the reference server does not implement are tresor-server's:
+- administrators scoped to some secret types: here `whoami`'s `permissions.create` is `true` or `false`;
+- `use` given by a service's own rules ([Grants](./protocol.md#grants)).
+
+The conformance suite's files for them skip here.
+
 **Browsers.** `cors_origins` lists the origins of the web applications that run tresor in DuckDB-wasm
 (`https://host[:port]`, or `http` on loopback for a dev server; no wildcard). The server answers their
 preflights and marks their responses; any other origin gets no CORS header, so browsers refuse it.

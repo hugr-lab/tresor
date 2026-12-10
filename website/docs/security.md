@@ -23,6 +23,10 @@ things beyond roles:
   stays on the server, and every use is audited under the user's name.
 - **Only administrators manage.** Users do not create or share secrets in the service, so nobody
   but an administrator can put a secret where others' lookups find it (no planting).
+  - An administrator scoped to some secret types writes only secrets of those types, which no other type's lookup
+    picks. It grants nothing, so it cannot widen who uses them.
+  - A service may keep references from it (tresor-server does): a reference is resolved with the service's own
+    identity, so it could reach what other administrators keep.
 
 ## What a server must never do
 
