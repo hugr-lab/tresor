@@ -242,6 +242,13 @@ A server acting for users (a duckdb-acl node) gets a role of its own; grant it w
 CALL corp.grant_secret('lake_rw', 'role:acl-nodes', ['use']);   -- the node serves it to its users
 ```
 
+A service may make an administrator one of some secret types only (a duckdb-acl node that keeps its
+users' secrets, of type `acl_user`). `FROM corp.whoami()` then shows those types in `can_create`
+(`[*]` for any). Such an administrator stores, replaces, annotates and drops secrets of its types,
+never others, and grants nothing. A service may also give `use` by rules of its own (tresor-server:
+`use` on a secret type). Such `use` shows in `corp.secrets()`'s `permissions`, never in
+`corp.grants(…)`, and is managed in the service.
+
 The service decides whether each of these is allowed, from your role. Some things to know:
 - **Names.** DuckDB compares secret names case-insensitively. A new secret is stored in lower case,
   and an existing one is found by any spelling.
