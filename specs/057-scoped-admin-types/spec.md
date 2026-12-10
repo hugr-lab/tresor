@@ -1,6 +1,7 @@
 # Spec 057: administrators scoped by secret type - and `use` a service gives by its own rules
 
-- **Status**: implemented
+- **Status**: implemented; under a delegation grant the rules naming the user's principals count, not the server's
+  (amended by 059)
 - **Date**: 2026-12-10
 - **Author**: hugr lab
 - **Asked by**: duckdb-acl spec 192 (native users): a node writes its users' secrets, of type `acl_user`, as

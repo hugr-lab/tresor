@@ -36,7 +36,7 @@ for DuckDB 2.0 (`INSTALL tresor FROM community;`), and the [protocol](./protocol
   is asked to attach, so `ATTACH 'tresor:…'` is the only statement a user writes: discovery, login and
   mounting happen inside it.
 - **Your role decides, the service enforces.** You use what an administrator granted your roles —
-  the same through the CLI as through a server acting for you, which serves you its own grants.
+  the same through the CLI as through a server acting for you, which adds none of its own.
 - **Management is SQL, for administrators.** `CREATE PERSISTENT SECRET … IN corp` stores into the
   service; grants and annotations are functions of the attached catalog.
 

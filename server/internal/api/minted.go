@@ -92,7 +92,7 @@ type mintEntry struct {
 
 // grantTokens are a grant's minted tokens (in memory only, with the grant): the user's, per audience. The
 // grant's subject token is kept until it expires: a secret the IdP could not mint at the exchange (an outage)
-// or one granted to the server since is minted from it lazily, while it lives.
+// or one granted to the user since is minted from it lazily, while it lives.
 type grantTokens struct {
 	mu         sync.Mutex
 	entries    map[string]*mintEntry
@@ -183,8 +183,8 @@ func (s *Server) checkMinted(token *mint.Token, audience string) error {
 }
 
 // mintAtGrant: at a grant's exchange, the user's token is exchanged - with a refresh token - for every
-// audience the actor may mint, concurrently and under one deadline; the results stay with the grant. The
-// subject token is kept until it expires, for what could not be minted now.
+// audience of a secret the user may use through this actor (specs/059), concurrently and under one deadline; the
+// results stay with the grant. The subject token is kept until it expires, for what could not be minted now.
 func (s *Server) mintAtGrant(ctx context.Context, gr *grant, subject string, actor *auth.Caller) {
 	gr.minted = &grantTokens{entries: map[string]*mintEntry{}, subject: subject, subjectExp: gr.user.ExpiresAt}
 	if !slices.Contains(s.actorVerbs(actor.Client(), actor.Issuer), "use") {
@@ -192,7 +192,7 @@ func (s *Server) mintAtGrant(ctx context.Context, gr *grant, subject string, act
 	}
 	targets := map[string][2]string{}
 	for _, sec := range s.store.List() {
-		if !usable(sec, actor.Principals) {
+		if !usable(sec, gr.user.Principals) {
 			continue
 		}
 		gens, _ := generatorsOf(sec.Type, sec.Provider, sec.Params)
@@ -336,7 +336,7 @@ func (s *Server) mintedForGrant(r *http.Request, gr *grant, key, audience, scope
 	if entry.failed != "" {
 		return nil, refusedMint("minting for the user was refused: " + entry.failed)
 	}
-	// nothing minted yet (an outage at the exchange, or a secret granted to the server since): from the
+	// nothing minted yet (an outage at the exchange, or a secret granted to the user since): from the
 	// subject token, while it lives
 	subject := gr.minted.liveSubject(s.now())
 	if subject == "" {

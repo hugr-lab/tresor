@@ -84,15 +84,16 @@ type ServiceRule struct {
 // and grant their use, and the servers allowed to act for users.
 type Policy struct {
 	Admins []string `yaml:"admins"`
-	// Actors are the servers allowed to act for users (delegation grants). Under a grant `use` is the actor's
-	// own (what an admin granted the server); a management verb listed here passes through the server only for
-	// a user who is an admin themselves - administration through a duckdb-acl node (specs/009).
+	// Actors are the servers allowed to act for users (delegation grants). Under a grant `use` is the user's own
+	// (what an admin granted the user, specs/059), through an actor that lists `use`; a management verb listed
+	// here passes through the server only for a user who is an admin themselves - administration through a
+	// duckdb-acl node (specs/009).
 	Actors []ActorRule `yaml:"actors"`
 	// Create is gone (specs/009): kept only to refuse a config that still has it, with a word on why
 	Create any `yaml:"create"`
 }
 
-// ActorRule lets a service (a client: principal) act for users with the verbs listed: `use` (its own grants),
+// ActorRule lets a service (a client: principal) act for users with the verbs listed: `use` (the user's grants),
 // and the management verbs and `create` it may pass on for admins. Issuer, when set, pins the actor to the
 // issuer its token must come from: a client: name is not issuer-qualified, and a same-named client of another
 // configured issuer must not pass for it.

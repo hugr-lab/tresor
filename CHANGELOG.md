@@ -32,6 +32,14 @@ v0.19.0). tresor-server serves type-scoped administrators, use-by-type rules and
 
 ### Changed
 
+- **Under a delegation grant, `use` is the user's own** (specs/059, the protocol's Delegation): the service applies
+  the grants and rules of the grant's user, as for their own login, never the server's. Management through a server
+  is unchanged (an administrator's, as the service's policy lets the server pass it on). The reference server
+  follows; tresor carries the grant as before. On a duckdb-acl node, acl's user context now reads the user's own
+  secrets, and everything else stays the node's (specs/056). In any statement of a session, `corp.secrets()` and
+  `corp.whoami()` (through the grant) show the user's, while a lookup outside the user's context reads the node's.
+  The protocol stays version 1: delegation is optional, and its only client is a duckdb-acl node, which moves with
+  its service.
 - **On a duckdb-acl node, a session's lookups are the node's, except in acl's user context** (specs/056,
   duckdb-acl spec 207, `acl_connection` contract 4):
   - A lookup, a variable or a computed parameter in a session's statement goes through the session's delegation

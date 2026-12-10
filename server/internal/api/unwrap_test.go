@@ -745,7 +745,7 @@ func jsonText(s string) string {
 }
 
 // who may mint: `use` (403 without it, 404 for an invisible secret), a param the secret declares as an operation
-// (404 for any other), under a delegation grant the server's own use
+// (404 for any other), under a delegation grant the user's own use (specs/059)
 func TestUnwrapPermissions(t *testing.T) {
 	f := newMintFixture(t)
 	enc := unwrapVectors(t)[0]
@@ -781,14 +781,18 @@ func TestUnwrapPermissions(t *testing.T) {
 	if got, r := f.mintValue("bk", f.alice, body); got != enc.Blob {
 		t.Fatalf("alice: %d %s", r.status, r.body)
 	}
-	// under a grant: the node's use (none on the key secret: the service reads it itself)
+	// under a grant: the user's use (none on the key secret: the service reads it itself), never the node's
 	node := f.idp.Service(t, "duckdb-secrets", "node", "nodes")
-	g, gr := f.grantFor(node, f.carol)
+	g, gr := f.grantFor(node, f.alice)
 	if g == "" {
 		t.Fatalf("exchange: %d %s", gr.status, gr.body)
 	}
 	if got, r := f.mintValue("bk", node, body, "Delegation", g); got != enc.Blob {
-		t.Fatalf("under a grant, the node's use: %d %s", r.status, r.body)
+		t.Fatalf("under a grant, the user's use: %d %s", r.status, r.body)
+	}
+	carolGrant, _ := f.grantFor(node, f.carol)
+	if r := f.do("POST", "/v1/secrets/bk/mint", node, body, "Delegation", carolGrant); r.status != 404 {
+		t.Fatalf("under carol's grant, the node's use does not pass: %d %s", r.status, r.body)
 	}
 	if !strings.Contains(f.logs.String(), "actor=client:node") {
 		t.Fatal("the audit names the actor")

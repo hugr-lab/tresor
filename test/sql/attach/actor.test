@@ -108,8 +108,8 @@ SELECT tresor_secret_param('traced', 'as_seen');
 ----
 VARCHAR alice
 
-# in the user's context the node's own rights apply under the grant (specs/009): its secrets, served for alice's
-# statement - the material fetched through the grant, cached for this session only
+# in the user's context the lookup goes through the grant (specs/056): whose grants apply is the service's - the
+# user's own (specs/059); the fake serves one listing - the material fetched through it, cached for this session only
 query I
 SELECT name FROM corp.secrets() ORDER BY name;
 ----

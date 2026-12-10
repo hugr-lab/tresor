@@ -20,7 +20,8 @@ things beyond roles:
   revoking the person at the identity provider revokes the access.
 - **Use without seeing**, through a server: an administrator grants a secret to a server's role, and
   the server uses it for its users' statements while they never receive it. The production password
-  stays on the server, and every use is audited under the user's name.
+  stays on the server. A use through a user's delegation grant is audited under the user's name; a
+  use the server makes as itself, under the server's, joined to the user by the statement's trace.
 - **Only administrators manage.** Users do not create or share secrets in the service, so nobody
   but an administrator can put a secret where others' lookups find it (no planting).
   - An administrator scoped to some secret types writes only secrets of those types, which no other type's lookup
@@ -30,10 +31,13 @@ things beyond roles:
 
 ## What a server must never do
 
-A server acting for users **never adds its own authority** to a user's request beyond what an
-administrator granted it. Every call it makes in a user's name carries the user's delegation
-grant. The service answers with the server's own grants for the user's statement, and passes
-management through only for a user who is an administrator, where its policy allows.
+A server acting for users **never adds its own authority** to a user's request. Every call it makes
+in a user's name carries the user's delegation grant. The service answers with the user's own grants,
+as for their own login, never the server's (specs/059), and passes management through only for a
+user who is an administrator, where its policy allows. A grant lets the server use what its user may
+until the session ends, so a service lets act only servers it trusts with that. The user's roles are
+those of the grant's exchange: when you offboard someone, also revoke their grants
+(`DELETE /v1/delegations?subject=…`).
 
 On a duckdb-acl node, tresor decides per statement, by what acl publishes on its connection (specs/056):
 - **Management in a session's statement goes through the session's grant, or is refused.** This covers writes,

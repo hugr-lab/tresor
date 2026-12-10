@@ -26,7 +26,7 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [006](006-dynamic-refresh/spec.md) | dynamic secrets — the `tresor` provider behind httpfs's `REFRESH auto` | implemented |
 | [007](007-delegation-rules/spec.md) | delegation — rules, grants, acting for a user (the service side and the rules' SQL) | superseded by 009 |
 | [008](008-delegation-actor/spec.md) | tresor as the actor — a duckdb-acl session's secrets are its user's (exchange, grant, revoke) | implemented |
-| [009](009-permissions-v2/spec.md) | permissions, simply — admins manage, roles use, a grant acts with the server's own rights | implemented |
+| [009](009-permissions-v2/spec.md) | permissions, simply — admins manage, roles use, a grant acts with the server's own rights | implemented (amended by 059: the user's own) |
 | [010](010-token-for-caller/spec.md) | a token for the caller — secrets the service mints per caller, a session's user included | implemented |
 | [011](011-audit/spec.md) | audit and traces — what tresor did, for DuckDB's log and for OpenTelemetry (`TRSA` 1) | implemented |
 | [012](012-keychain-sso/spec.md) | one login for a person — the refresh token in the OS keychain, per service | implemented |
@@ -73,6 +73,7 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [053](053-compute-kinds/spec.md) | one kind for each failure of a computed parameter - an interrupt `UNAVAILABLE`, a login that is over `DENIED` | implemented |
 | [054](054-statement-trace/spec.md) | the node's own calls in the statement's trace - acl's published trace for every caller (duckdb-acl spec 204, ACLC 3) | implemented |
 | [055](055-correlation-id/spec.md) | the statement's correlation id on the wire - `X-Correlation-Id`, a second optional trace header | implemented |
-| [056](056-user-context/spec.md) | delegation only in acl's user context - the node's secrets on every other connection (duckdb-acl spec 207, ACLC 4) | implemented |
-| [057](057-scoped-admin-types/spec.md) | administrators scoped by secret type - `permissions.create` `{"types": [...]}`, no `grant`; and `use` a service gives by its own rules | implemented |
+| [056](056-user-context/spec.md) | delegation only in acl's user context - the node's secrets on every other connection (duckdb-acl spec 207, ACLC 4) | implemented (amended by 059) |
+| [057](057-scoped-admin-types/spec.md) | administrators scoped by secret type - `permissions.create` `{"types": [...]}`, no `grant`; and `use` a service gives by its own rules | implemented (amended by 059) |
 | [058](058-release-0.3.0/spec.md) | tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id | accepted |
+| [059](059-delegated-use-user/spec.md) | under a delegation grant `use` is the user's own - never the server's (the protocol's Delegation) | accepted |

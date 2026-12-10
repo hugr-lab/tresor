@@ -29,8 +29,8 @@ The production service is [tresor-server](https://github.com/hugr-lab/tresor-ser
 - Tracing: the request log names the caller's `trace_id` and `parent_span_id` from a well-formed
   `traceparent`, and its `correlation_id` from a well-formed `X-Correlation-Id`. It does not export
   spans; a production service would.
-- Delegation: grant exchange, the `Delegation` header, and actor policy (tresor specs/009: under a
-  grant a server uses its own grants for the user, and passes management through only for admins).
+- Delegation: grant exchange, the `Delegation` header, and actor policy (tresor specs/009, 059: under a
+  grant a server uses the user's own grants, and passes management through only for admins).
 
 Dynamic secrets: any parameter of any secret type may be generated per caller, a token for them or a
 claim of their token ([generated parameters](#generated-parameters), below). Issuers must be https
@@ -69,7 +69,7 @@ issuers:
 policy:
   admins: [role:secrets_admin, client:etl]   # the only principals that manage secrets and grant use
   actors:                                    # servers that may act for users
-    - {principal: client:acl-node, verbs: [use]}      # its own grants, for its users' statements
+    - {principal: client:acl-node, verbs: [use]}      # its users' own grants, for their statements
     - {principal: client:ops-node, issuer: https://login.corp.example/realms/main,
        verbs: [use, create, update, delete, annotate, grant]}   # admins may manage through it
 # cors_origins: [https://app.corp.example]   # web pages whose DuckDB-wasm calls the API (tresor specs/020)
@@ -115,11 +115,13 @@ No credentials mode is involved: the page sends a bearer token, never a cookie.
 - **Revocation.** Admins revoke by actor or subject (`DELETE /v1/delegations?actor=…`), and users
   revoke their own grants.
 - **Under a grant:**
-  - `use` is the **server's own** (its roles' grants), for the grant's user: nothing beyond what an
-    admin granted the server;
+  - `use` is the **user's own** (their roles' and groups' grants), as with their own login: nothing an
+    admin granted the server passes to its users (tresor specs/059), and only through an actor whose
+    `verbs` list `use`;
   - a management verb (or `create`) passes only for a user who is an admin, and only if the actor's
     `verbs` list it;
-  - everything else is `403 actor_not_allowed`.
+  - a verb the actor's `verbs` do not list is `403 actor_not_allowed`; one they list that the user
+    does not hold is `403 no_verb`, as without a grant.
 
 ## Generated parameters
 
@@ -189,14 +191,14 @@ On every read, the service mints a token **for the caller** at the identity prov
 its own client), and serves it as a dynamic secret:
 - **a caller reading directly** gets a token exchanged from the one it called with;
 - **under a delegation grant**, the grant's **user** gets a token, never the server. At the grant's
-  exchange the service exchanges the user's token for each audience the server may use, with a
-  refresh token kept with the grant in memory, and renews from it while the user's IdP session
+  exchange the service exchanges the user's token for each audience the user may use through
+  the server, with a refresh token kept with the grant in memory, and renews from it while the user's IdP session
   lives.
 
 - **Failures:** a lasting refusal is `403 mint_refused`, an outage `503`.
 - **An outage at the grant's exchange** does not spoil the session. The grant keeps the user's
   token for this service until that token expires (minutes), and mints from it later, as it does
-  for a secret granted to the server after the session opened.
+  for a secret granted to the user after the session opened.
 - **A minted token is checked:** its `aud` must name the audience asked for, and never this service
   itself. At PUT, an audience equal to this service's own is refused.
 - **Refresh tokens are dropped, not revoked at the IdP** (RFC 7009), when a grant ends. They stay
@@ -226,8 +228,9 @@ Keycloak (standard token exchange):
   gives nothing now, and the server logs each at start. Re-grant `use` to a role or a group. A
   service account (a node) is granted through a role of its token.
 - **Delegation rules are dropped** when a stored file is loaded.
-- **An actor's `verbs` changed meaning.** `use` is now the server's own grants, used for its users.
-  Any other verb lets **admins** manage through the server. Keep them to what you mean to allow; the
+- **An actor's `verbs` changed meaning.** `use` lets the server use the user's own grants for them
+  (tresor specs/059; before, the server's own grants). Any other verb lets **admins** manage through
+  the server. Keep them to what you mean to allow; the
   test configuration lists every verb for its node, which is not a production default.
 - **Admin status is taken at the grant's exchange.** A demoted admin keeps managing through a node
   until the grant expires (8 h at most) or is revoked (`DELETE /v1/delegations?subject=…`).
@@ -299,10 +302,10 @@ as any secret they create.
   never resolved, with the redact keys as written; generated parameters are resolved as always. An
   operation does not make a secret `dynamic`. A descriptor carries no parameters.
 - **The mint** is `{"param": "private_key", "operation": "unwrap", "input": …, "context": …}`. It
-  needs `use` (under a delegation grant the server's own), as a material read: `404` for a secret the
+  needs `use` (under a delegation grant the user's own), as a material read: `404` for a secret the
   caller cannot see, and for a `param` (compared in any case) whose value is not the reference
   `mint+<operation>://…` to the request's `operation` - another operation, or a parameter that is
-  not computed (a body without its `param` or `operation` is `422 invalid_input`); `403 no_verb` (`actor_not_allowed` under a grant) without `use`. The
+  not computed (a body without its `param` or `operation` is `422 invalid_input`); `403 no_verb` without `use` (`actor_not_allowed` under a grant whose actor may not pass `use`). The
   caller needs nothing on the key secret: the service reads it itself.
 - **`unwrap`**: the input (at most 64 KiB of any operation's; 128 to 512 bytes, the key's modulus)
   is reversed from CryptoAPI's little-endian order and decrypted with RSA-OAEP, SHA-256 for both the

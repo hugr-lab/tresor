@@ -1,6 +1,6 @@
 # Spec 009: permissions, simply — admins manage, roles use, a grant acts with the server's own rights
 
-- **Status**: implemented
+- **Status**: implemented; under a delegation grant `use` is the user's own, no longer the server's (amended by 059)
 - **Date**: 2026-09-23
 - **Author**: VGSML (with Claude)
 - **Supersedes**: spec 007's delegation rules (the SQL, the protocol's *Rules*, the reference server's
