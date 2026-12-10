@@ -1,6 +1,6 @@
 # Spec 058: tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id
 
-- **Status**: accepted
+- **Status**: released (tag v0.3.0 on 09c2aac, 2026-12-10); publishing to community in progress
 - **Date**: 2026-12-10
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-10): release after the hugr-demo run; the version 0.3.0.
@@ -40,7 +40,7 @@ The duckdb-acl session ran hugr-demo on minikube with hugr-platform ab5f774, hug
   `secret_directory` under /dev/null, so local_file holds nothing. On a second run with that build, `CREATE USER`
   wrote the user into tresor, the node read it back through tresor-server's `acl_user` use rule, and the user
   signed in at a node of another group.
-- **An `acl_user_call` in the user's context**: not shown yet - and it showed specs/059.
+- **An `acl_user_call` in the user's context**: shown on tresor-server 0.10.1, after the run had shown specs/059.
   - First, the demo's Keycloak did not allow the nodes' clients a standard token exchange, so no delegation grant
     was obtained, and in the user's context the lookup found no secret.
   - With the exchange allowed, the remaining failure was duckdb-acl's: a client without a cookie gets a session per
@@ -56,6 +56,17 @@ The duckdb-acl session ran hugr-demo on minikube with hugr-platform ab5f774, hug
   - tresor's `session_grant` and `lookup` events report such a refusal, but only to a listener: acl-otel had no
     endpoint on the demo. The demo checks `tresor.events{kind=session_grant,outcome=error}` once it has delegation
     and an OTLP receiver.
+  - **On tresor-server 0.10.1** (the hugr-node session's run: hugr-node c19809c with duckdb-acl c231e63 and
+    tresor 3f5b948's code, hugr-platform 7703cc0 with the exchange allowed, tresor-server upgraded in place by helm):
+    analyst_a's `acl_user_call` read the test's file server with analyst_a's own secret (`use` granted to
+    `role:analyst_a`), and the call's `AS USER` routing held. analyst_b, with no secret of its own, got the file
+    server's `401`: in its user context no http secret matched the scope, and the node's secret (granted to
+    `group:hugr-nodes`) was not used. The three nodes' logs show no failed revocation, the tresor-server rollout
+    included. After a restart of the nodes (acl-otel's settings), a second run passed the same way, and tresor's
+    events reached the collector: grants obtained and revoked, analyst_a's lookups, logins. analyst_b's call has
+    none: no secret of its own matched the scope, so nothing was looked up, and no error is told. Under the load
+    test, a cookieless per-call session that ended before its grant arrived shows only `revoked`: the grant is
+    revoked unused, and `obtained` is not told (tresor_actor.cpp); the service saw as many grants as revocations.
 
 After the first run the owner accepted the release with the native user's sign-in and the user's context not yet
 shown: nothing failed in tresor's code. Whether the tag waits for tresor-server's side of specs/059 and a run that
@@ -65,9 +76,9 @@ delegation is broken, those that need no tresor secret included.
 
 The owner had the tag wait for tresor-server's side of specs/059. tresor-server released it as 0.10.1 (its spec 043,
 covered by its own tests; its conformance pin moved to tresor 4175293), and the owner said release (2026-12-10). The
-tag goes on main after the PR that records this (CHANGELOG: tresor-server 0.10.1), not on #114's commit. It does not
-wait for the demo's run of the user's context on 0.10.1: the duckdb-acl session runs it once hugr-platform pins 0.10.1
-(its chart pins 0.10.0). The extension's code is 3f5b948's, so hugr-node f530acb and later need no tresor re-pin.
+tag goes on main after the PR that records this (CHANGELOG: tresor-server 0.10.1), not on #114's commit. The demo's
+run of the user's context on 0.10.1 passed the same day (above); hugr-platform's chart still pins 0.10.0 until the
+duckdb-acl session moves it. The extension's code is 3f5b948's, so hugr-node f530acb and later need no tresor re-pin.
 
 ## Steps
 
