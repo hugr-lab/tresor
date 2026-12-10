@@ -114,6 +114,9 @@ variables.
 - `test/sql/attach/person_login.test`: alice's `can_create` is `[http, s3]`.
 - The conformance files above, run by tresor-server's CI. In tresor's Keycloak job they skip, by the owner's
   decision.
+- The test realm (`server/testdata/keycloak/realm-tresor.json`) has a client of its own for them: `scoped-admin`,
+  test credentials only. tresor-server's conformance config makes it an administrator of `http`. The reference
+  server's config does not name it.
 
 ## Alternatives considered
 
