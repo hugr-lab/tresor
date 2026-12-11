@@ -292,8 +292,8 @@ read back and written again keeps it.
 
 answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 
-- **Bytes.** `input` and `value` are base64, standard alphabet, padded. Each is at most 64 KiB; a
-  service caps an operation's input lower (`unwrap`: 512 bytes; `sign`: by its algorithm).
+- **Bytes.** `input` and `value` are base64, standard alphabet, padded. Each decodes to at most 64 KiB;
+  a service caps an operation's input lower (`unwrap`: 512 bytes; `sign`: by its algorithm).
 - **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
   `thumbprint`, `padding`; `sign`: `key`). It is not secret: a service audits it. A service MAY
   ignore a key it does not know.
@@ -325,8 +325,9 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   `rate_limited`, `denied`, `refused`, `not_found`, `error`). Never the input's content or the value.
 - **Writes.** What the reference names, and how a service stores what computes it, is the
   service's own, not part of the protocol, like a generated parameter's. A service stores what it is
-  given and refuses nothing by value, beyond its own syntax: a reference it cannot parse, an
-  operation it does not serve, or a literal that would be served as a reference (`422
+  given and refuses nothing by value, beyond its own syntax and what an operation requires of the
+  secret it reads (`sign`'s `algorithm`, `public_keys`, `signature_context`): a reference it cannot
+  parse, an operation it does not serve, or a literal that would be served as a reference (`422
   invalid_secret`, naming the parameter). A secret holding references (`ref+…`, `mint+…`) is written
   only by an administrator, as every secret is, and a service MAY keep it from a scoped one
   ([Permissions](#permissions)): what such a reference reaches is bounded by what the service itself may
@@ -383,47 +384,54 @@ is not refused at write: such an unwrap is `invalid_input`, as any.
 #### `sign`
 
 It signs with a private key the service holds, which never leaves it, whatever the caller signs - a
-release, a document, a token - for any verifier of the key's public half (tresor specs/060). The
-secret defines the signature, whatever its type; the caller chooses only the key among those it lists:
+release, a document, a token - for any verifier of the key's public half (tresor specs/060). A param
+of any name holds the reference `mint+sign://…`; the secret's params below define the signature for
+every such param of it, whatever its type, and the caller chooses only the key among those it lists:
 
 - **`algorithm`** (required) - the signature algorithm, a plain param served to a `use` holder, one
-  of the names below. The names are an open registry: a new algorithm is a new name, not a change of
-  the request's shape. A service refuses a secret naming one it does not serve (`422
-  invalid_secret`).
+  of the names below: lower case, matched exactly, never parsed. The names are an open registry: a
+  new algorithm is a new name, not a change of the request's shape.
 - **`public_keys`** (`VARCHAR[]`) - the keys it signs with, each base64 DER SubjectPublicKeyInfo
-  (for ML-DSA and SLH-DSA, the IETF LAMPS profiles), served as a plain param. They are the only keys
-  the operation signs with: a key whose public half is not one of them is never used. Each fits the
-  algorithm - an RSA key for `rsa-*`, the curve for `ecdsa-*`, an Ed25519 key for `ed25519`, the
-  parameter set's key for `ml-dsa-*` and `slh-dsa-*`. A service refuses at write a secret without
-  `algorithm` or `public_keys`, or listing a key that does not parse or does not fit
-  (`422 invalid_secret`). A key is named by its fingerprint, the SHA-256 of its DER in hex,
-  compared case-insensitively, with or without a `sha256:` prefix. During a rotation the secret
-  lists more than one.
-- **`signature_context`** (optional, ML-DSA and SLH-DSA only) - the context string FIPS 204 and 205
-  sign with, UTF-8, at most 255 bytes, absent meaning empty; a plain param, so a verifier can read it.
-  The caller never chooses it: a domain is the secret's owner's. A service refuses it beside another
-  algorithm (`422 invalid_secret`).
+  (for ML-DSA and SLH-DSA, the IETF LAMPS profiles: a `hash-` algorithm's key is its set's, with the
+  pure set's identifier), served as a plain param. They are the only keys the operation signs with:
+  a key whose public half is not one of them is never used. Each fits the algorithm: an RSA key of at
+  least 2048 bits for `rsa-*`, the curve for `ecdsa-*`, an Ed25519 key for `ed25519`, the parameter
+  set's key for `ml-dsa-*`, `slh-dsa-*` and their `hash-` forms. A key is named by its fingerprint,
+  the SHA-256 of its DER in hex, compared case-insensitively, with or without a `sha256:` prefix.
+  During a rotation the secret lists more than one.
+- **`signature_context`** (optional; ML-DSA, SLH-DSA and their `hash-` forms only) - the context
+  string FIPS 204 and 205 sign with: the param's UTF-8 bytes, at most 255 (a binary context cannot be
+  expressed), absent meaning empty; a plain param, so a verifier can read it. The caller never
+  chooses it: a domain is the secret's owner's.
+
+A service refuses at write (`422 invalid_secret`) a secret whose `sign` it could not serve: an
+algorithm it does not serve, no `algorithm` or `public_keys`, a key that does not parse or does not
+fit, a `signature_context` beside another algorithm or longer than 255 bytes.
 
 The request:
-- **Context**: `key` - the fingerprint of the key to sign with, required when the secret lists more
-  than one, so that a caller moves to a new key only once every verifier trusts its public half. A
-  missing `key` where it is required, or one the secret does not list, is `invalid_input`.
-- **Input**: the algorithm's - a digest the caller computed with the algorithm's hash (the service
-  hashes nothing, and a digest of another size is `invalid_input`), or for a pure algorithm the
-  message itself, within the 64 KiB.
+- **Context**: `key` - the fingerprint of the key to sign with; without it, the secret's only key. It
+  is required when the secret lists more than one, so that a caller moves to a new key only once
+  every verifier trusts its public half, and a caller SHOULD always send it (a rotation adds a key).
+  A missing `key` where it is required, or one the secret does not list, is `invalid_input`.
+- **Input**: for a prehashed algorithm, the digest the caller computed with the algorithm's hash (the
+  service does not hash it again; a digest of another size is `invalid_input`); for a pure
+  algorithm, the message itself, of any length from 0 to 64 KiB.
 
 | `algorithm` | Input | Value |
 | --- | --- | --- |
-| `rsa-pkcs1v15-sha256`, `-sha384`, `-sha512` | the digest: 32, 48, 64 bytes | RSASSA-PKCS1-v1_5 (RFC 8017) with that hash, the digest taken as the hash value; as long as the modulus |
-| `rsa-pss-sha256`, `-sha384`, `-sha512` | the digest | RSASSA-PSS, MGF1 with the same hash, a salt as long as the hash; as long as the modulus |
+| `rsa-pkcs1v15-sha256`, `-sha384`, `-sha512` | the digest: 32, 48, 64 bytes | RSASSA-PKCS1-v1_5 (RFC 8017), EMSA-PKCS1-v1_5 from its step 2: the digest DER-encoded in a `DigestInfo` with that hash's identifier; as long as the modulus |
+| `rsa-pss-sha256`, `-sha384`, `-sha512` | the digest: 32, 48, 64 bytes | RSASSA-PSS (RFC 8017), MGF1 with the same hash, a salt as long as the hash; as long as the modulus |
 | `ecdsa-p256-sha256`, `ecdsa-p384-sha384` | the digest: 32, 48 bytes | ECDSA (FIPS 186-5), ASN.1 DER `SEQUENCE {r, s}` |
 | `ed25519` | the message | Ed25519 (RFC 8032, pure), 64 bytes |
 | `ml-dsa-44`, `-65`, `-87` | the message | ML-DSA (FIPS 204): 2420, 3309, 4627 bytes |
 | `slh-dsa-{sha2,shake}-{128,192,256}{s,f}` | the message | SLH-DSA (FIPS 205) of that parameter set: 7856 to 49856 bytes |
-| `hash-<ML-DSA or SLH-DSA name>-<hash>` | the digest: `sha256` 32, `sha384` 48, `sha512` 64, `shake128` 32, `shake256` 64 bytes | HashML-DSA or HashSLH-DSA (FIPS 204, 205) with that pre-hash, sized as the pure one |
+| `hash-ml-dsa-{44,65,87}-sha512` | the digest: 64 bytes | HashML-DSA (FIPS 204) with SHA-512, sized as the pure one |
+| `hash-slh-dsa-sha2-128{s,f}-sha256`, `hash-slh-dsa-sha2-{192,256}{s,f}-sha512` | the digest: 32, 64 bytes | HashSLH-DSA (FIPS 205) with that pre-hash, sized as the pure one |
+| `hash-slh-dsa-shake-128{s,f}-shake128`, `hash-slh-dsa-shake-{192,256}{s,f}-shake256` | the digest: 32, 64 bytes | HashSLH-DSA (FIPS 205) with that pre-hash, sized as the pure one |
 
-(DuckDB's extension signature, for instance, is `rsa-pkcs1v15-sha256` by an RSA 2048 key over the
-SHA-256 of the concatenated SHA-256 digests of the file's 1 MiB chunks.)
+(Braces list names: `slh-dsa-sha2-128s` is one. DuckDB's extension signature, for instance, is
+`rsa-pkcs1v15-sha256` by an RSA 2048 key over the SHA-256 of the concatenated SHA-256 digests of the
+file's 1 MiB chunks, before its trailing 256-byte signature.)
 
 - **Fail closed**: before it answers, the service verifies the signature with the chosen key's public
   half, whatever the algorithm. A private key that is not its other half never yields a signature:
