@@ -292,10 +292,11 @@ read back and written again keeps it.
 
 answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 
-- **Bytes.** `input` and `value` are base64, standard alphabet, padded. The input is at most 64 KiB;
-  a service caps each operation lower (`unwrap`: 512 bytes; `sign`: 32).
+- **Bytes.** `input` and `value` are base64, standard alphabet, padded. Each is at most 64 KiB; a
+  service caps an operation's input lower (`unwrap`: 512 bytes; `sign`: by its algorithm).
 - **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
-  `thumbprint`, `padding`; `sign`: `key`, `algorithm`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
+  `thumbprint`, `padding`; `sign`: `key`). It is not secret: a service audits it. A service MAY
+  ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the grant's user's
   own, the result made for that user ([Delegation](#delegation)). A secret the caller
   cannot see is `404`, as every read; an `operation` the param does not name (an operation is lower
@@ -381,41 +382,63 @@ is not refused at write: such an unwrap is `invalid_input`, as any.
 
 #### `sign`
 
-It signs a digest with a private key the service holds, which never leaves it: whatever the caller
-hashed - a release, a document, a token - for any verifier of the key's public half; one use is a
-DuckDB extension re-signed with a platform's own key (tresor specs/060). It is defined by the params
-of the secret it reads, whatever the secret's type:
+It signs with a private key the service holds, which never leaves it, whatever the caller signs - a
+release, a document, a token - for any verifier of the key's public half (tresor specs/060). The
+secret defines the signature, whatever its type; the caller chooses only the key among those it lists:
 
-- **The keys**: the public keys the secret lists, `public_keys` (`VARCHAR[]`, base64 DER
-  SubjectPublicKeyInfo - the form DuckDB's `.well-known/duckdb-extension-repo.json` lists a
-  repository's keys in), served as plain params to a `use` holder. They are the only keys the
-  operation signs with: a key whose public half is not one of them is never used. A key is named by
-  its fingerprint, the SHA-256 of its DER in hex, compared case-insensitively, with or without a
-  `sha256:` prefix (as DuckDB shows one). During a rotation the secret lists more than one.
-- **Input**: a SHA-256 digest the caller computed, 32 bytes; the service hashes nothing. Another size
-  is `invalid_input`. (For a DuckDB extension, the digest DuckDB verifies: the SHA-256 of the
-  concatenated SHA-256 digests of the file's 1 MiB chunks, the signature's 256 bytes excluded.)
+- **`algorithm`** (required) - the signature algorithm, a plain param served to a `use` holder, one
+  of the names below. The names are an open registry: a new algorithm is a new name, not a change of
+  the request's shape. A service refuses a secret naming one it does not serve (`422
+  invalid_secret`).
+- **`public_keys`** (`VARCHAR[]`) - the keys it signs with, each base64 DER SubjectPublicKeyInfo
+  (for ML-DSA and SLH-DSA, the IETF LAMPS profiles), served as a plain param. They are the only keys
+  the operation signs with: a key whose public half is not one of them is never used. Each fits the
+  algorithm - an RSA key for `rsa-*`, the curve for `ecdsa-*`, an Ed25519 key for `ed25519`, the
+  parameter set's key for `ml-dsa-*` and `slh-dsa-*`. A service refuses at write a secret without
+  `algorithm` or `public_keys`, or listing a key that does not parse or does not fit
+  (`422 invalid_secret`). A key is named by its fingerprint, the SHA-256 of its DER in hex,
+  compared case-insensitively, with or without a `sha256:` prefix. During a rotation the secret
+  lists more than one.
+- **`signature_context`** (optional, ML-DSA and SLH-DSA only) - the context string FIPS 204 and 205
+  sign with, UTF-8, at most 255 bytes, absent meaning empty; a plain param, so a verifier can read it.
+  The caller never chooses it: a domain is the secret's owner's. A service refuses it beside another
+  algorithm (`422 invalid_secret`).
+
+The request:
 - **Context**: `key` - the fingerprint of the key to sign with, required when the secret lists more
   than one, so that a caller moves to a new key only once every verifier trusts its public half. A
   missing `key` where it is required, or one the secret does not list, is `invalid_input`.
-  `algorithm` (optional) - the signature scheme; this page defines `rsa-pkcs1v15-sha256`, the
-  default. A scheme the service does not serve, or one the named key cannot sign with, is
-  `invalid_input`.
-- **Value** (`rsa-pkcs1v15-sha256`): the RSA PKCS#1 v1.5 signature over the digest's SHA-256
-  `DigestInfo`, as long as the key's modulus (256 bytes for RSA 2048, the size DuckDB reads). Before
-  it answers, the service verifies the signature with the named public key: a private key that is
-  not that key's other half never yields a signature, and the answer is `500 service_error` (an
-  operator must act).
-- **Permission**: `use` on such a secret signs whatever digest its holder sends, so its holder speaks
-  for the key to every verifier that trusts it. A service grants it to the signer alone.
-- **Cache**: a v1.5 signature is deterministic, so a service MAY answer `cache_ttl`.
-- **Audit** adds the key's fingerprint, its size and the scheme. The digest is not secret; a service
-  MAY audit it as is.
+- **Input**: the algorithm's - a digest the caller computed with the algorithm's hash (the service
+  hashes nothing, and a digest of another size is `invalid_input`), or for a pure algorithm the
+  message itself, within the 64 KiB.
+
+| `algorithm` | Input | Value |
+| --- | --- | --- |
+| `rsa-pkcs1v15-sha256`, `-sha384`, `-sha512` | the digest: 32, 48, 64 bytes | RSASSA-PKCS1-v1_5 (RFC 8017) with that hash, the digest taken as the hash value; as long as the modulus |
+| `rsa-pss-sha256`, `-sha384`, `-sha512` | the digest | RSASSA-PSS, MGF1 with the same hash, a salt as long as the hash; as long as the modulus |
+| `ecdsa-p256-sha256`, `ecdsa-p384-sha384` | the digest: 32, 48 bytes | ECDSA (FIPS 186-5), ASN.1 DER `SEQUENCE {r, s}` |
+| `ed25519` | the message | Ed25519 (RFC 8032, pure), 64 bytes |
+| `ml-dsa-44`, `-65`, `-87` | the message | ML-DSA (FIPS 204): 2420, 3309, 4627 bytes |
+| `slh-dsa-{sha2,shake}-{128,192,256}{s,f}` | the message | SLH-DSA (FIPS 205) of that parameter set: 7856 to 49856 bytes |
+| `hash-<ML-DSA or SLH-DSA name>-<hash>` | the digest: `sha256` 32, `sha384` 48, `sha512` 64, `shake128` 32, `shake256` 64 bytes | HashML-DSA or HashSLH-DSA (FIPS 204, 205) with that pre-hash, sized as the pure one |
+
+(DuckDB's extension signature, for instance, is `rsa-pkcs1v15-sha256` by an RSA 2048 key over the
+SHA-256 of the concatenated SHA-256 digests of the file's 1 MiB chunks.)
+
+- **Fail closed**: before it answers, the service verifies the signature with the chosen key's public
+  half, whatever the algorithm. A private key that is not its other half never yields a signature:
+  the answer is `500 service_error`, an operator must act (not `invalid_input`: it fails for every
+  input, so it tells nothing of one).
+- **Permission**: `use` on such a secret signs whatever its holder sends, so its holder speaks for
+  the key to every verifier that trusts it. An administrator SHOULD grant it only to the role that
+  signs, a service's rule SHOULD NOT give it, and a key SHOULD sign for one purpose.
+- **Cache**: a signature stays valid, so a service MAY answer `cache_ttl`.
+- **Audit** adds the key's fingerprint and the algorithm.
 
 Where the private keys live is the service's own, as for every operation: a key management
 service's signing, or a key secret of the service's own type as for `unwrap`. The reference server
-does not serve `sign`: a write that references it is refused there as an operation it does not serve
-(`422 invalid_secret`), and the conformance suite does not drive it.
+does not serve `sign`: a write that references it is refused there (`422 invalid_secret`), and the
+conformance suite does not drive it.
 
 ### Conditional writes
 

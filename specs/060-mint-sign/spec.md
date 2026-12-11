@@ -1,79 +1,111 @@
-# Spec 060: `sign` - a computed parameter that signs a digest with a key the service holds
+# Spec 060: `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm
 
 - **Status**: accepted
 - **Date**: 2026-12-11
 - **Author**: hugr lab
-- **Asked by**: tresor-server's session, for hugr-platform spec 021. The owner (2026-12-11) asked for a general-purpose
-  signing operation, not one only for extensions, and for the protocol text alone.
+- **Asked by**: tresor-server's session, for hugr-platform spec 021, which re-signs DuckDB extensions. The owner
+  (2026-12-11) made the following decisions:
+  - a general-purpose signing operation, not one only for extensions;
+  - the protocol text alone;
+  - no `key` in the answer;
+  - the algorithm set by the secret, post-quantum included;
+  - pure Ed25519;
+  - ECDSA in DER;
+  - no discovery list.
 
 ## Summary
 
-A second mint operation beside `unwrap`: `sign`. The caller sends a SHA-256 digest, and the service answers with a
-signature made by a private key it holds. The key never leaves the service. The caller can sign anything: a release,
-a document, a token. The first use is hugr-platform re-signing DuckDB extensions with the platform's key before its
-nodes load them, with the key in a vault and no operator holding it. The change is protocol text only. tresor's
-client already sends whatever operation a param's reference names (`corp.mint`, `secret_compute`). The reference
-server does not serve `sign`, and tresor-server implements it (its spec 045).
+A second mint operation beside `unwrap`: `sign`. The caller sends a digest, or for a pure algorithm the message. The
+service signs it with a private key that never leaves the service, by the algorithm the secret names. It can sign
+whatever the caller signs: a release, a document, a token. One use is hugr-platform re-signing DuckDB extensions with
+the platform's key before its nodes load them, with the key in a vault and no operator holding it.
+
+This is protocol text only. tresor's client already sends whatever operation a param's reference names
+(`corp.mint`, `secret_compute`). The reference server does not serve `sign`, and tresor-server is to serve it (its
+spec 045).
 
 ## Problem
 
-A platform that signs what it ships needs a private key somewhere, and today that key sits with an operator or in
-a CI secret. A secrets service already keeps keys that never leave it for `unwrap`. With `sign`, a signer holds only
+A platform that signs what it ships needs a private key somewhere, and today that key sits with an operator or in a
+CI secret. A secrets service already keeps keys that never leave it, for `unwrap`. With `sign`, a signer holds only
 `use` on one secret, and every signature is audited.
 
 ## Design
 
-`website/docs/protocol.md`, Computed parameters, a new `#### sign`:
-- **The keys.**
-  - The secret's `public_keys` param (`VARCHAR[]`, base64 DER SubjectPublicKeyInfo, as DuckDB's repository file
-    lists keys) is served as a plain param to a `use` holder.
-  - Only the listed keys sign, and during a rotation the list holds more than one.
-  - A key is named by the SHA-256 of its DER in hex, with or without `sha256:`.
-- **Input.** A 32-byte SHA-256 digest; the service hashes nothing.
-- **Context.**
-  - `key` names the key to sign with, and is required when more than one is listed.
-  - `algorithm` is optional. This page defines `rsa-pkcs1v15-sha256`, the default; another scheme would come as an
-    addition.
-- **Value.**
-  - The PKCS#1 v1.5 signature over the SHA-256 DigestInfo, as long as the modulus.
-  - The service verifies it with the named public key before it answers. If the backend's key is not that key's
-    other half, the answer is `500 service_error`, never a signature.
-- **Failures.** A wrong size, an unknown or missing `key`, or a scheme the service does not serve: each is
-  `invalid_input`, as for every operation.
-- **Cache.** Signatures are deterministic, so `cache_ttl` MAY be answered.
-- **Audit.** It adds the fingerprint, the size and the scheme.
-- **The answer.** It is the common `{"value", "cache_ttl"}`, with no `key` beside the value (the owner's choice).
-  The request names the key, or the secret lists one.
-- **Where the keys live** is the service's own, as for `unwrap`.
+`website/docs/protocol.md`, Computed parameters, gets a new `#### sign`. The secret defines the signature:
+- **`algorithm`** (required, a plain param). It is a name from an open registry, so a new algorithm is a new name, not
+  a change of shape:
+  - `rsa-pkcs1v15-sha256/384/512` and `rsa-pss-sha256/384/512` (MGF1 with the same hash, a salt as long as the hash);
+  - `ecdsa-p256-sha256` and `ecdsa-p384-sha384`, encoded as DER;
+  - `ed25519`, pure, which takes the message;
+  - `ml-dsa-44/65/87` (FIPS 204) and `slh-dsa-{sha2,shake}-{128,192,256}{s,f}` (FIPS 205), pure, which take the
+    message;
+  - `hash-<name>-<hash>`: HashML-DSA and HashSLH-DSA, which take a digest.
+  - A service refuses a secret naming an algorithm it does not serve (`422 invalid_secret`), so no discovery list is
+    needed. `capabilities.mint` stays a boolean, because tresor 0.2 and 0.3 read anything else as false.
+- **`public_keys`** (`VARCHAR[]`, base64 DER SubjectPublicKeyInfo, a plain param). Only these keys sign, and each must
+  fit the algorithm. A key that does not parse or does not fit is refused at write. A key is named by the SHA-256 of
+  its DER in hex, with or without `sha256:`.
+- **`signature_context`** (optional; ML-DSA and SLH-DSA only). This is FIPS 204/205's context string: UTF-8, at most
+  255 bytes. It is the secret owner's domain, never the caller's.
 
-The protocol stays version 1: an operation is an addition a service may ignore. A service that does not serve
-`sign` refuses a write referencing it (`422 invalid_secret`, an operation it does not serve), so no reader meets one.
+The request:
+- `context.key` picks the key, and is required when the secret lists more than one.
+- The input is a digest whose size the algorithm's hash fixes; the service hashes nothing. For a pure algorithm the
+  input is the message, within 64 KiB.
+
+The answer:
+- The value is the algorithm's signature, at most 64 KiB, which is room for SLH-DSA-256f's 49856 bytes. Before
+  answering, the service verifies the signature with the chosen public key. If the backend's key is not that key's
+  other half, the answer is `500 service_error`, never a signature. It fails for every input, so it is no oracle.
+- The answer is the common `{"value", "cache_ttl"}`, with no `key` beside the value (the owner's choice): the request
+  names the key, or the secret lists only one.
+- An unknown or missing `key`, or a digest of the wrong size, is `invalid_input`, as for every operation.
+- `cache_ttl` MAY be answered.
+- The audit adds the fingerprint and the algorithm.
+- Where the keys live is the service's own, as for `unwrap`.
+
+The protocol stays version 1: an operation is an addition a service may ignore. A service that does not serve `sign`
+refuses a write that references it (`422 invalid_secret`), so no reader ever meets one.
 
 ## Enforcement & security
 
-- `use` on a signing secret signs whatever digest its holder sends. To every verifier of the key, its holder speaks
-  as the key, so the page says a service grants it to the signer alone.
-- The private key never leaves the service. Before it answers, the service checks the signature, which fails closed
-  on a misconfigured backend.
-- The digest is not secret, and the audit may keep it.
+- `use` on a signing secret signs whatever its holder sends: to every verifier of the key, the holder speaks as the
+  key. The page therefore says:
+  - an administrator SHOULD grant it only to the role that signs;
+  - a service's rule SHOULD NOT give it;
+  - a key SHOULD sign for one purpose.
+- The algorithm and the FIPS context string are the secret's, so a caller cannot pick another scheme or domain for
+  the key.
+- The private key never leaves the service. The signature is checked before the answer, which fails closed on a
+  misconfigured backend.
+- The audit keeps the input's SHA-256, as for every operation, never the input itself.
 
 ## Testing
 
 - Protocol text only: the docs build, with no broken anchors.
 - The reference server does not serve `sign`, and the conformance suite does not drive it.
-- tresor-server tests `sign` in Go (its spec 045).
+- tresor-server is to test `sign` in Go (its spec 045).
 
 ## Alternatives considered
 
-- **Hashing on the service** (sending the file): rejected. Inputs are capped at 64 KiB, and the digest is all a
-  signature needs.
-- **A `key` field in the answer**: not needed, because the request names the key.
-- **An extension-only operation**: rejected by the owner. Signing a digest is general.
-- **The reference server and the conformance suite now**: not now, by the owner's choice. tresor's client needs no
-  change for either: `corp.mint` sends the operation the reference names.
+- **The caller choosing the algorithm** (a context key): rejected. The secret's owner fixes the scheme and domain.
+- **Hashing on the service** (sending the file): rejected. Inputs are capped at 64 KiB, and a digest is all a
+  prehashed signature needs. Pure algorithms take the message within that cap.
+- **Ed25519ph**: rejected, because few verifiers and key services support it. Pure Ed25519 is what JWS, SSH and most
+  verifiers check.
+- **ECDSA as raw `r||s`**: rejected in favour of DER (X.509, OpenSSL, most verifiers). A JWS user converts.
+- **A `key` field in the answer**: not needed.
+- **A discovery list of algorithms**: not now. A write naming one the service does not serve is refused. A list
+  would need a new field, because `capabilities.mint` must stay a boolean.
+- **The reference server and the conformance suite now**: not now, by the owner's choice.
 
 ## Follow-ups
 
-- The reference server's `sign` and a conformance case (`TRESOR_CONFORMANCE_MINT_SIGN`), if a second service or the
-  owner asks.
-- Other schemes (RSA-PSS, ECDSA) as additions to `algorithm`.
+- **DuckDB consumers.**
+  - duckdb-ext-common's `secret_compute` carries a value of at most 512 bytes (`ComputedValue::CAPACITY`). That
+    covers RSA up to 4096 bits, ECDSA and Ed25519, but not ML-DSA or SLH-DSA.
+  - `corp.mint` answers only with `allow_unredacted_secrets`.
+  - A DuckDB-side signer of post-quantum signatures needs a larger contract value: a duckdb-ext-common change, specced
+    when one is asked for.
+- **The reference server's `sign`** and a conformance case, if a second service or the owner asks.

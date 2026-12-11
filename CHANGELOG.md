@@ -9,10 +9,13 @@ All notable changes to tresor are documented here. The format follows
 
 ### Added
 
-- **The protocol's `sign`** (specs/060), a computed parameter's second operation. It signs a SHA-256 digest the
-  caller computed with a private key the service holds, for whatever the caller signs: an RSA PKCS#1 v1.5 signature
-  by one of the keys the secret lists in `public_keys`, chosen by `key`. It is protocol text only. tresor's client
-  already sends any operation a reference names. The reference server does not serve `sign`; tresor-server does.
+- **The protocol's `sign`** (specs/060): a computed parameter's second operation, for whatever the caller signs.
+  - The secret names the algorithm from an open registry: RSA PKCS#1 v1.5 and PSS, ECDSA P-256/P-384 (DER), Ed25519,
+    ML-DSA and SLH-DSA, pure or prehashed.
+  - The secret lists its keys in `public_keys`, and the context's `key` chooses one. The private key never leaves the
+    service, which verifies each signature before it answers.
+  - Protocol text only. tresor's client already sends any operation a reference names. The reference server does not
+    serve `sign`; tresor-server is to.
 
 ## [0.3.0] - 2026-12-10
 
