@@ -1,6 +1,6 @@
 # Spec 060: `sign` - a computed parameter that signs with a key the service holds; keys the service makes
 
-- **Status**: accepted
+- **Status**: accepted; amended 2026-12-11 (the RSA key size in the algorithm's name, below)
 - **Date**: 2026-12-11
 - **Author**: hugr lab
 - **Asked by**: tresor-server's session, for hugr-platform spec 021, which re-signs DuckDB extensions. The owner
@@ -37,7 +37,12 @@ CI secret. A secrets service already keeps keys that never leave it, for `unwrap
 `website/docs/protocol.md`, Computed parameters, gets a new `#### sign`. The secret defines the signature:
 - **`algorithm`** (required, a plain param). It is a name from an open registry, so a new algorithm is a new name, not
   a change of shape:
-  - `rsa-pkcs1v15-sha256/384/512` and `rsa-pss-sha256/384/512` (MGF1 with the same hash, a salt as long as the hash);
+  - `rsa-{2048,3072,4096}-pkcs1v15-{sha256,sha384,sha512}` and `rsa-{2048,3072,4096}-pss-{sha256,sha384,sha512}`
+    (MGF1 with the same hash, a salt as long as the hash). The name carries the key's size, as `ecdsa-p256-sha256`
+    and `ml-dsa-65` carry theirs. The amendment (the owner, 2026-12-11, after the merge, before anything served
+    `sign`): `mint+sign://generate` must know what key to make, and `rsa-pkcs1v15-sha256` did not say (no more than
+    JWA's `RS256`). A listed key must be exactly that size; this replaces "at least 2048 bits". DuckDB's extension
+    signature is `rsa-2048-pkcs1v15-sha256`;
   - `ecdsa-p256-sha256` and `ecdsa-p384-sha384`, encoded as DER;
   - `ed25519`, pure, which takes the message;
   - `ml-dsa-44/65/87` (FIPS 204) and `slh-dsa-{sha2,shake}-{128,192,256}{s,f}` (FIPS 205), pure, which take the
@@ -50,8 +55,8 @@ CI secret. A secrets service already keeps keys that never leave it, for `unwrap
   - A service refuses a secret naming an algorithm it does not serve (`422 invalid_secret`), so no discovery list is
     needed. `capabilities.mint` stays a boolean, because tresor 0.2 and 0.3 read anything else as false.
 - **`public_keys`** (`VARCHAR[]`, base64 DER SubjectPublicKeyInfo, a plain param). Only these keys sign, and each must
-  fit the algorithm: RSA keys of at least 2048 bits, and for a `hash-` name the set's key with the pure set's OID. A
-  key that does not parse or does not fit is refused at write. A key is named by the SHA-256 of its DER in hex, with
+  fit the algorithm: RSA keys of exactly the name's size, and for a `hash-` name the set's key with the pure set's OID.
+  A key that does not parse or does not fit is refused at write. A key is named by the SHA-256 of its DER in hex, with
   or without `sha256:`.
 - **`signature_context`** (optional; ML-DSA, SLH-DSA and their `hash-` forms only). This is FIPS 204/205's context
   string: the param's UTF-8 bytes, at most 255 bytes, so a binary context cannot be expressed. A longer one is
