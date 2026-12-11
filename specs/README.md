@@ -77,4 +77,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [057](057-scoped-admin-types/spec.md) | administrators scoped by secret type - `permissions.create` `{"types": [...]}`, no `grant`; and `use` a service gives by its own rules | implemented (amended by 059) |
 | [058](058-release-0.3.0/spec.md) | tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id | released |
 | [059](059-delegated-use-user/spec.md) | under a delegation grant `use` is the user's own - never the server's (the protocol's Delegation) | implemented |
-| [060](060-mint-sign/spec.md) | `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm; signing keys the service makes (protocol text) | accepted |
+| [060](060-mint-sign/spec.md) | `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm; keys the service makes (protocol text) | accepted |

@@ -1,4 +1,4 @@
-# Spec 060: `sign` - a computed parameter that signs with a key the service holds; signing keys the service makes
+# Spec 060: `sign` - a computed parameter that signs with a key the service holds; keys the service makes
 
 - **Status**: accepted
 - **Date**: 2026-12-11
@@ -19,8 +19,8 @@ A second mint operation beside `unwrap`: `sign`. The caller sends a digest, or f
 service signs it with a private key that never leaves the service, by the algorithm the secret names. It can sign
 whatever the caller signs: a release, a document, a token. One use is hugr-platform re-signing DuckDB extensions with
 the platform's key before its nodes load them, with the key in a vault and no operator holding it. A service may
-also make the keys itself (`capabilities.keys`), list them, rotate them and retire them, so that no person ever holds
-a private half.
+also make the key itself (`mint+sign://generate`), so that no person ever holds a private half; rotation is the key
+store's (`rotation_period`) or a new secret.
 
 This is protocol text only. tresor's client already sends whatever operation a param's reference names
 (`corp.mint`, `secret_compute`). The reference server does not serve `sign`, and tresor-server is to serve it (its
@@ -78,33 +78,37 @@ The answer:
 - The audit adds the fingerprint and the algorithm.
 - Where the keys live is the service's own, as for `unwrap`.
 
-**Signing keys** (the owner, 2026-12-11: in this spec). A service advertising `capabilities.keys` makes a `sign`
-secret's keys itself, so a private half never exists outside it - for a platform whose installer or seed must create
-a signing key no person or job holds:
-- The writer gives `algorithm` and the computed param `mint+sign://generate`, with no `public_keys`. The service makes
-  one key where its configuration keeps keys: its own sealed store, Vault/OpenBao Transit or Azure Key Vault. Neither
-  the writer nor the secret names the backend. A backend that cannot make that algorithm refuses the write (`422`).
-  A create that finds the secret (`412`) makes no key. A write that does not store the secret leaves no key.
-- `public_keys` is generated on each read from where the keys live (a dynamic secret: `expires_at`, about a minute of
-  cache, `503` and never an empty list when the store is unreachable). The service never writes a param the writer
-  did not give. A rotation made in Vault itself shows at once.
-- A replace keeps the keys. It may not give `public_keys`, change the algorithm or change the reference, so a secret
-  never moves between keys the service made and keys made outside. Deleting the secret destroys its keys. No route
-  exports a private half, so the service's backup is the only copy.
-- `GET/POST /v1/secrets/{name}/keys` and `DELETE /v1/secrets/{name}/keys/{key}` each require `update`.
-  - The `GET` answer's `managed` tells an administrator which kind of secret it is.
-  - Rotation is an operation, not a replace a client must build: `POST` a key, let the verifiers trust it, sign
-    naming it, then `DELETE` the old one.
-  - The last key is not retired.
-  - Keys made outside refuse `POST` and `DELETE` (`422 invalid_secret`). `GET` lists them with `managed: false`, which
-    is an administrator's only view of them, since an administrator holds no `use`.
-  - Rotate and retire bump the secret's `version` and take effect at once. They are audited as writes.
-  - Rotate, retire, replace and delete of one secret are serialized, so the last-key rule holds however requests
-    interleave.
-  - A generated `public_keys` is in `redact_keys`, as every generated param. Material written back is refused for it.
+**Signing keys** (the owner, 2026-12-11: in this spec, then simplified). A service MAY make a `sign` secret's key
+itself, so a private half never exists outside it. This is for a platform whose installer or seed must create a
+signing key that no person or job holds. Where the keys are made is the service's configuration: Vault/OpenBao
+Transit, or its own sealed store.
+- **Generation.**
+  - The writer gives `algorithm` and the computed param `mint+sign://generate`, with no `public_keys`. Neither the
+    writer nor the secret names the backend.
+  - A service that cannot make keys of that algorithm refuses the write (`422`).
+  - A write that does not store the secret leaves no key. A create that finds the secret (`412`) makes none.
+- **`public_keys` is generated** from the store, which makes the secret dynamic:
+  - in Transit, every live version, so a rotation or retirement made there shows at once;
+  - in the service's own store, the one key;
+  - it is listed in `redact_keys`, carries `expires_at` and is cached for about a minute;
+  - the read fails with `503`/`500` and never returns an empty list.
+  - The service never writes a param the writer did not give.
+- **`rotation_period`** (for example `90d`) is valid only with `generate`, and only where the store rotates by itself
+  (Transit's `auto_rotate_period`). Anywhere else it is `422`. The service hands it to the store at generation, and a
+  replace that changes it is applied there. The service never rotates on its own. A caller of such a secret MUST
+  always send `key`.
+- **A replace keeps the keys.**
+  - It may not give `public_keys`, change the algorithm or change the reference, so a secret never moves between keys
+    the service made and keys made outside.
+  - Material written back is refused for its generated `public_keys`.
+- **The service's own store** holds one key per secret. Rotating means a new secret, and retiring means deleting the
+  old one. Verifiers trust both while they move.
+- **Deleting the secret destroys its keys**, irreversibly. No route exports a private half, so the service's backup
+  is the only copy.
+- **No `/keys` routes and no `capabilities.keys`.** The owner dropped the rotate and retire operations. Rotation
+  belongs to the key store (Transit), or to a new secret in the service's own store.
 
-The protocol stays version 1: an operation and the `/keys` resources are additions a service may ignore (the latter
-advertised by `capabilities.keys`). A service that does not serve `sign`
+The protocol stays version 1: an operation is an addition a service may ignore. A service that does not serve `sign`
 refuses a write that references it (`422 invalid_secret`), so no reader ever meets one.
 
 ## Enforcement & security
@@ -120,11 +124,10 @@ refuses a write that references it (`422 invalid_secret`), so no reader ever mee
   misconfigured backend.
 - The audit keeps the input's SHA-256, as for every operation, never the input itself.
 - **Signing keys.**
-  - `/keys` requires `update`, never `use`.
   - No route serves a private half.
-  - Deleting the secret destroys every key it has, irreversibly, including in a store that keeps deleted keys for a
-    while. A backup made before still holds them, and restoring one restores them.
-  - A retire stops new signatures only. A signature a client cached runs out with its `cache_ttl`.
+  - Deleting the secret destroys its keys irreversibly, including in a store that keeps deleted keys for a while. A
+    backup made before still holds them, and restoring one restores them.
+  - A rotation in the store adds a version and switches nothing: the caller names the key.
 
 ## Testing
 
@@ -144,7 +147,10 @@ refuses a write that references it (`422 invalid_secret`), so no reader ever mee
 - **The service appending to a stored `public_keys`** at generation and rotation: replaced by a generated
   `public_keys`. The service then writes nothing the writer did not give, and a rotation made in the key store shows
   at once.
-- **Rotation as a replace** (`generate` again in a `PUT`): rejected by the owner. Rotation is an operation.
+- **Rotation as a replace** (`generate` again in a `PUT`): rejected.
+- **`rotate`/`retire` routes (`/v1/secrets/{name}/keys`, `capabilities.keys`)**: written, then dropped by the owner.
+  Rotation is the key store's (`rotation_period`, or an operator in Vault), or a new secret in the service's own store.
+- **The service rotating by itself**: rejected by the owner. Only a store that rotates natively does.
 - **A discovery list of algorithms**: not now. A write naming one the service does not serve is refused. A list
   would need a new field, because `capabilities.mint` must stay a boolean.
 - **The reference server and the conformance suite now**: not now, by the owner's choice.
@@ -157,4 +163,5 @@ refuses a write that references it (`422 invalid_secret`), so no reader ever mee
   - `corp.mint` answers only with `allow_unredacted_secrets`.
   - A DuckDB-side signer of post-quantum signatures needs a larger contract value: a duckdb-ext-common change, specced
     when one is asked for.
-- **The reference server's `sign` and `/keys`** and conformance cases, if a second service or the owner asks.
+- **The reference server's `sign` and `generate`**, and conformance cases for them, if a second service or the owner
+  asks.
