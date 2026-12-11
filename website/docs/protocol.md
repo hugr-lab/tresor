@@ -171,7 +171,8 @@ the secret types a [scoped administrator](#permissions) may create.
 **Values are the type's.** What a secret's params may hold is the business of the application that
 owns its type (the DuckDB extension that registers it). Neither a service nor a client checks a
 value by its content: a service stores what it is given. A service checks only the values of its
-own types (below).
+own types (below), and what a computed parameter's operation requires
+([Computed parameters](#computed-parameters)).
 
 ### Descriptor
 
@@ -292,10 +293,12 @@ read back and written again keeps it.
 
 answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 
-- **Bytes.** `input` and `value` are base64, standard alphabet, padded. The input is at most 64 KiB;
-  a service caps each operation lower (`unwrap`: 512 bytes).
+- **Bytes.** `input` and `value` are base64, standard alphabet, padded. Each decodes to at most 64 KiB;
+  a service caps an operation's input lower (`unwrap`: 512 bytes; `sign`: the digest's size, or 64
+  KiB for a pure algorithm).
 - **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
-  `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
+  `thumbprint`, `padding`; `sign`: `key`). It is not secret: a service audits it. A service MAY
+  ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the grant's user's
   own, the result made for that user ([Delegation](#delegation)). A secret the caller
   cannot see is `404`, as every read; an `operation` the param does not name (an operation is lower
@@ -323,10 +326,12 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   the operation, the input's SHA-256, the context and the outcome (`ok`, `invalid_input`,
   `rate_limited`, `denied`, `refused`, `not_found`, `error`). Never the input's content or the value.
 - **Writes.** What the reference names, and how a service stores what computes it, is the
-  service's own, not part of the protocol, like a generated parameter's. A service stores what it is
-  given and refuses nothing by value, beyond its own syntax: a reference it cannot parse, an
-  operation it does not serve, or a literal that would be served as a reference (`422
-  invalid_secret`, naming the parameter). A secret holding references (`ref+…`, `mint+…`) is written
+  service's own, not part of the protocol (except `mint+sign://generate`,
+  [Signing keys](#signing-keys)), like a generated parameter's. A service stores what it is
+  given and refuses nothing by value, beyond its own syntax and what an operation requires of the
+  secret it reads (`sign`'s `algorithm`, `public_keys`, `signature_context`, `rotation_period`): a
+  reference it cannot parse, an operation it does not serve, or a literal that would be served as a
+  reference (`422 invalid_secret`, naming the parameter). A secret holding references (`ref+…`, `mint+…`) is written
   only by an administrator, as every secret is, and a service MAY keep it from a scoped one
   ([Permissions](#permissions)): what such a reference reaches is bounded by what the service itself may
   read, so a service's administrators are trusted with that, and its sources are kept narrow.
@@ -378,6 +383,135 @@ type **`tresor_unwrap_key`** holding `keys` (one text of one or more PEM blocks,
 redacted, referenced as `mint+unwrap://key/<name>`. A write that references a key secret is refused
 unless the writer holds `update` on it (`422 invalid_secret`). A certificate that matches none of its keys
 is not refused at write: such an unwrap is `invalid_input`, as any.
+
+#### `sign`
+
+It signs with a private key the service holds, which never leaves it, whatever the caller signs - a
+release, a document, a token - for any verifier of the key's public half (tresor specs/060). A param
+of any name holds the reference `mint+sign://…`; the secret's params below define the signature for
+every such param of it, whatever its type, and the caller chooses only the key among those it lists:
+
+- **`algorithm`** (required) - the signature algorithm, a plain param served to a `use` holder, one
+  of the names below: lower case, matched exactly, never parsed. The names are an open registry: a
+  new algorithm is a new name, not a change of the request's shape.
+- **`public_keys`** (`VARCHAR[]`) - the keys it signs with, each base64 DER SubjectPublicKeyInfo
+  (for ML-DSA and SLH-DSA, the IETF LAMPS profiles: a `hash-` algorithm's key is its set's, with the
+  pure set's identifier), served as a plain param: written by an administrator for keys made
+  outside the service, or generated on each read for keys the service made ([Signing
+  keys](#signing-keys)). The keys a `sign` may use are exactly those `public_keys` serves at that
+  moment: a key whose public half is not one of them is never used. Each fits the algorithm: an RSA
+  key of at least 2048 bits for `rsa-*`, the curve for `ecdsa-*`, an Ed25519 key for `ed25519`, the parameter
+  set's key for `ml-dsa-*`, `slh-dsa-*` and their `hash-` forms. A key is named by its fingerprint,
+  the SHA-256 of its DER in hex, compared case-insensitively, with or without a `sha256:` prefix.
+  During a rotation the secret lists more than one.
+- **`signature_context`** (optional; ML-DSA, SLH-DSA and their `hash-` forms only) - the context
+  string FIPS 204 and 205 sign with: the param's UTF-8 bytes, at most 255 (a binary context cannot be
+  expressed), absent meaning empty; a plain param, so a verifier can read it. The caller never
+  chooses it: a domain is the secret's owner's.
+
+A service refuses at write (`422 invalid_secret`) a secret whose `sign` it could not serve: an
+algorithm it does not serve, no `algorithm`, no `public_keys` where it does not make the keys, a key
+that does not parse or does not fit, a `signature_context` beside another algorithm or longer than
+255 bytes.
+
+The request:
+- **Context**: `key` - the fingerprint of the key to sign with; without it, the secret's only key. It
+  is required when the secret lists more than one, so that a caller moves to a new key only once
+  every verifier trusts its public half, and a caller SHOULD always send it (a rotation adds a key).
+  A missing `key` where it is required, or one the secret does not list (or no longer lists), is
+  `invalid_input`. The service signs with exactly the key whose public half is the chosen one
+  (Transit's `key_version`), never the store's latest.
+- **Input**: for a prehashed algorithm, the digest the caller computed with the algorithm's hash (the
+  service does not hash it again; a digest of another size is `invalid_input`); for a pure
+  algorithm, the message itself, of any length from 0 to 64 KiB.
+
+| `algorithm` | Input | Value |
+| --- | --- | --- |
+| `rsa-pkcs1v15-sha256`, `-sha384`, `-sha512` | the digest: 32, 48, 64 bytes | RSASSA-PKCS1-v1_5 (RFC 8017), EMSA-PKCS1-v1_5 from its step 2: the digest DER-encoded in a `DigestInfo` with that hash's identifier; as long as the modulus |
+| `rsa-pss-sha256`, `-sha384`, `-sha512` | the digest: 32, 48, 64 bytes | RSASSA-PSS (RFC 8017), MGF1 with the same hash, a salt as long as the hash; as long as the modulus |
+| `ecdsa-p256-sha256`, `ecdsa-p384-sha384` | the digest: 32, 48 bytes | ECDSA (FIPS 186-5), ASN.1 DER `SEQUENCE {r, s}` |
+| `ed25519` | the message | Ed25519 (RFC 8032, pure), 64 bytes |
+| `ml-dsa-44`, `-65`, `-87` | the message | ML-DSA (FIPS 204): 2420, 3309, 4627 bytes |
+| `slh-dsa-{sha2,shake}-{128,192,256}{s,f}` | the message | SLH-DSA (FIPS 205) of that parameter set: 7856 to 49856 bytes |
+| `hash-ml-dsa-{44,65,87}-sha512` | the digest: 64 bytes | HashML-DSA (FIPS 204) with SHA-512, sized as the pure one |
+| `hash-slh-dsa-sha2-128{s,f}-sha256`, `hash-slh-dsa-sha2-{192,256}{s,f}-sha512` | the digest: 32, 64 bytes | HashSLH-DSA (FIPS 205) with that pre-hash, sized as the pure one |
+| `hash-slh-dsa-shake-128{s,f}-shake128`, `hash-slh-dsa-shake-{192,256}{s,f}-shake256` | the digest: 32, 64 bytes | HashSLH-DSA (FIPS 205) with that pre-hash, sized as the pure one |
+
+(Braces list names: `slh-dsa-sha2-128s` is one. DuckDB's extension signature, for instance, is
+`rsa-pkcs1v15-sha256` by an RSA 2048 key over the SHA-256 of the concatenated SHA-256 digests of the
+file's 1 MiB chunks, before its trailing 256-byte signature.)
+
+- **Fail closed**: before it answers, the service verifies the signature with the chosen key's public
+  half, whatever the algorithm. A private key that is not its other half never yields a signature:
+  the answer is `500 service_error`, an operator must act (not `invalid_input`: it fails for every
+  input, so it tells nothing of one).
+- **Permission**: `use` on such a secret signs whatever its holder sends, so its holder speaks for
+  the key to every verifier that trusts it. An administrator SHOULD grant it only to the role that
+  signs, a service's rule SHOULD NOT give it, and a key SHOULD sign for one purpose.
+- **Cache**: a signature stays valid, so a service MAY answer `cache_ttl`.
+- **Audit** adds the key's fingerprint and the algorithm.
+
+Where the private keys live is the service's own, as for every operation: a key management
+service's signing, or a key secret of the service's own type as for `unwrap`, and as there a write
+that references a key secret is refused unless the writer holds `update` on it (`422
+invalid_secret`). A reference never names a key the service made ([Signing keys](#signing-keys)):
+such a key serves only the secret it was made for. The reference server
+does not serve `sign`: a write that references it is refused there (`422 invalid_secret`), and the
+conformance suite does not drive it.
+
+#### Signing keys
+
+A service MAY make a `sign` secret's key itself, so that its private half never exists outside it -
+no person, installer or job holds one. Where it makes and keeps keys is its configuration: a key
+management service that versions keys (Vault/OpenBao Transit), or its own sealed store. It makes
+them non-exportable where the store can (Transit: `exportable` and `allow_plaintext_backup` false).
+
+- **Asking for a key.** The writer gives `algorithm` (and, as it may, `signature_context` and
+  `rotation_period`), the computed param's value **`mint+sign://generate`** (matched exactly; a
+  service's own reference syntax never reads it as a key of that name), and no or an empty
+  `public_keys`.
+  Writing such a secret, the service makes one key of the algorithm where its configuration keeps
+  keys; neither the writer nor the secret names that place. It refuses the write (`422
+  invalid_secret`) when it makes no keys or none of that algorithm, when `public_keys` is given
+  beside `generate`, or when the secret holds another `mint+sign://` reference beside it. A write
+  that does not store the secret (`412`, `403`, `422`) leaves no key: a key made for it is destroyed.
+  A create that finds the secret (`If-None-Match: *`, `412`) makes none, and a seed run again
+  never makes a second key. A write that generates may also answer `503 service_unavailable` or
+  `500 service_error`, its key store's.
+- **`public_keys` is generated** from the keys the store holds for the secret: in a store that
+  versions keys, every version it still signs with (Transit: none below `min_encryption_version` or
+  `min_decryption_version`; a version disabled there is not listed) - a rotation or a retirement
+  made there shows at once; in the service's own store, the one key it made. The secret is
+  [dynamic](#dynamic-secrets): `public_keys` is in `redact_keys`, as every generated param, and its
+  material carries an `expires_at`. A service SHOULD cache the list briefly (a minute) and set
+  `expires_at` to match. A store it cannot reach fails the read (`503 service_unavailable`), one
+  that refuses the service `403 mint_refused`, one that holds no key for the secret `500
+  service_error`, never an empty list. The computed param is served as stored,
+  `mint+sign://generate`.
+- **`rotation_period`** (optional, a plain param matching `[1-9][0-9]*[smhd]`: `90d`) - only beside
+  `generate`, and only where the store rotates keys by itself (Transit's `auto_rotate_period`): the
+  service hands it to the store when it makes the key, and the store's limits apply. Elsewhere, or a
+  value the store refuses, is `422 invalid_secret`. A replace that changes or drops it (dropped: the
+  store's rotation off) is applied to the store before the secret is stored; a value the store
+  refuses is `422`, a store it cannot reach `503`, and the secret stays as it was. The service never
+  rotates a key on its own. A rotation adds a version and switches nothing: a caller names the key
+  it signs with, and a caller of a secret with `rotation_period` MUST always send `key`.
+- **A replace keeps the keys.** A `PUT` over such a secret keeps its keys. It is refused (`422
+  invalid_secret`) when it gives `public_keys`, another algorithm, or drops or changes the computed
+  param - so its material written back is refused for its generated `public_keys`: a replace gives
+  the secret without them. A replace never moves a secret between keys the service made and keys
+  made outside: one that gives `generate` over a secret whose keys were made outside, or another
+  `mint+sign://` reference over one whose keys the service made, is `422 invalid_secret`; to stop
+  signing, delete the secret. Over a secret with no `mint+sign://` reference, `generate` makes a
+  key, as a create does.
+- **Rotating in the service's own store** takes a new secret: a secret holds one key the service
+  made there, so a new key is a new signing secret, and retiring the old key is deleting the old
+  secret. While verifiers move, a verifier trusts the public keys of both.
+- **Deleting the secret destroys its keys**, irreversibly: the service never signs with them again,
+  and deletes them, also in a store that keeps deleted keys for a while. A backup made before still
+  holds them; restoring it restores them.
+- **Never exported.** No route serves a private half. The service's own backup is the only copy of
+  the keys it made in its sealed store.
 
 ### Conditional writes
 
