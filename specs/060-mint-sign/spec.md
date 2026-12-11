@@ -91,7 +91,9 @@ Transit, or its own sealed store.
   - in Transit, every live version, so a rotation or retirement made there shows at once;
   - in the service's own store, the one key;
   - it is listed in `redact_keys`, carries `expires_at` and is cached for about a minute;
-  - the read fails with `503`/`500` and never returns an empty list.
+  - the read fails with `503`/`403`/`500` and never returns an empty list;
+  - Transit lists every version it still signs with, and the service signs with exactly the chosen version's
+    `key_version`, never the latest.
   - The service never writes a param the writer did not give.
 - **`rotation_period`** (for example `90d`) is valid only with `generate`, and only where the store rotates by itself
   (Transit's `auto_rotate_period`). Anywhere else it is `422`. The service hands it to the store at generation, and a
@@ -101,10 +103,11 @@ Transit, or its own sealed store.
   - It may not give `public_keys`, change the algorithm or change the reference, so a secret never moves between keys
     the service made and keys made outside.
   - Material written back is refused for its generated `public_keys`.
-- **The service's own store** holds one key per secret. Rotating means a new secret, and retiring means deleting the
-  old one. Verifiers trust both while they move.
-- **Deleting the secret destroys its keys**, irreversibly. No route exports a private half, so the service's backup
-  is the only copy.
+- **The service's own store** holds one key the service made per secret. Rotating means a new secret, and retiring means
+  deleting the old one. Verifiers trust both while they move.
+- **Deleting the secret destroys its keys**, irreversibly. No route exports a private half, and keys are made
+  non-exportable where the store can, so the service's backup is the only copy of the keys it made. A reference never
+  names a key the service made for another secret.
 - **No `/keys` routes and no `capabilities.keys`.** The owner dropped the rotate and retire operations. Rotation
   belongs to the key store (Transit), or to a new secret in the service's own store.
 
