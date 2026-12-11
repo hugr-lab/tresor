@@ -14,6 +14,9 @@ All notable changes to tresor are documented here. The format follows
     ML-DSA and SLH-DSA, pure or prehashed.
   - The secret lists its keys in `public_keys`, and the context's `key` chooses one. The private key never leaves the
     service, which verifies each signature before it answers.
+  - **Signing keys the service makes** (`capabilities.keys`): `mint+sign://generate` makes the key where the service
+    keeps keys, so its private half never exists outside the service. `public_keys` is then generated from the key
+    store. `/v1/secrets/{name}/keys` lists, rotates and retires keys (`update`).
   - Protocol text only. tresor's client already sends any operation a reference names. The reference server does not
     serve `sign`; tresor-server is to.
 

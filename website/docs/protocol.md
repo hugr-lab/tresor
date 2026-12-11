@@ -128,6 +128,8 @@ fixes only what a client sees.
 - `capabilities.mint` — whether the service serves [computed parameters](#computed-parameters).
   Absent means `false`: a client never calls the mint route, and refuses a material with a computed
   parameter.
+- `capabilities.keys` — whether the service makes and keeps [signing keys](#signing-keys) (the
+  `/keys` resources). Absent means `false`.
 
 ## Identity
 
@@ -167,6 +169,9 @@ the secret types a [scoped administrator](#permissions) may create.
 | `DELETE` | `/v1/secrets/{name}` | delete — requires `delete` |
 | `PATCH` | `/v1/secrets/{name}` | `{"comment": "…"}` — requires `annotate` |
 | `POST` | `/v1/secrets/{name}/mint` | a [computed parameter](#computed-parameters) from the caller's input — requires `use` |
+| `GET` | `/v1/secrets/{name}/keys` | the [signing keys](#signing-keys) the service keeps for a secret — requires `update` |
+| `POST` | `/v1/secrets/{name}/keys` | rotate: a new signing key — requires `update` |
+| `DELETE` | `/v1/secrets/{name}/keys/{key}` | retire a signing key, destroyed — requires `update` |
 
 **Values are the type's.** What a secret's params may hold is the business of the application that
 owns its type (the DuckDB extension that registers it). Neither a service nor a client checks a
@@ -393,8 +398,10 @@ every such param of it, whatever its type, and the caller chooses only the key a
   new algorithm is a new name, not a change of the request's shape.
 - **`public_keys`** (`VARCHAR[]`) - the keys it signs with, each base64 DER SubjectPublicKeyInfo
   (for ML-DSA and SLH-DSA, the IETF LAMPS profiles: a `hash-` algorithm's key is its set's, with the
-  pure set's identifier), served as a plain param. They are the only keys the operation signs with:
-  a key whose public half is not one of them is never used. Each fits the algorithm: an RSA key of at
+  pure set's identifier), served as a plain param: written by an administrator for keys made
+  outside the service, or generated on each read for keys the service made ([Signing
+  keys](#signing-keys)). The keys a `sign` may use are exactly those `public_keys` serves at that
+  moment: a key whose public half is not one of them is never used. Each fits the algorithm: an RSA key of at
   least 2048 bits for `rsa-*`, the curve for `ecdsa-*`, an Ed25519 key for `ed25519`, the parameter
   set's key for `ml-dsa-*`, `slh-dsa-*` and their `hash-` forms. A key is named by its fingerprint,
   the SHA-256 of its DER in hex, compared case-insensitively, with or without a `sha256:` prefix.
@@ -405,8 +412,9 @@ every such param of it, whatever its type, and the caller chooses only the key a
   chooses it: a domain is the secret's owner's.
 
 A service refuses at write (`422 invalid_secret`) a secret whose `sign` it could not serve: an
-algorithm it does not serve, no `algorithm` or `public_keys`, a key that does not parse or does not
-fit, a `signature_context` beside another algorithm or longer than 255 bytes.
+algorithm it does not serve, no `algorithm`, no `public_keys` where it does not make the keys, a key
+that does not parse or does not fit, a `signature_context` beside another algorithm or longer than
+255 bytes.
 
 The request:
 - **Context**: `key` - the fingerprint of the key to sign with; without it, the secret's only key. It
@@ -447,6 +455,46 @@ Where the private keys live is the service's own, as for every operation: a key 
 service's signing, or a key secret of the service's own type as for `unwrap`. The reference server
 does not serve `sign`: a write that references it is refused there (`422 invalid_secret`), and the
 conformance suite does not drive it.
+
+#### Signing keys
+
+A service that advertises `capabilities.keys` makes a `sign` secret's keys itself, so that a private
+half never exists outside it - no person, installer or job holds one:
+
+- **Asking for keys.** The writer gives `algorithm` (and, as it may, `signature_context`), the
+  computed param's value **`mint+sign://generate`**, and no `public_keys`. Writing such a secret,
+  the service makes one key of the algorithm where its configuration keeps keys - its own sealed
+  store or a key management service; neither the writer nor the secret names it. A service that
+  cannot make a key of that algorithm refuses the write (`422 invalid_secret`). A create that finds
+  the secret (`If-None-Match: *`, `412`) makes none, so a seed run again never makes a second key.
+- **`public_keys` is generated.** On each read the service serves the public halves of the keys it
+  keeps for the secret, from where they live - a rotation made in the key management service itself
+  included. The secret is [dynamic](#dynamic-secrets): its material carries an `expires_at`, a
+  service SHOULD cache the list briefly (a minute) and set `expires_at` to match, and a key store it
+  cannot reach fails the read (`503 service_unavailable`), never an empty list. The computed param
+  is served as stored, `mint+sign://generate`.
+- **A replace keeps the keys.** A `PUT` over such a secret keeps its keys whatever it carries. One
+  that gives `public_keys`, another algorithm, or another value of the computed param is refused
+  (`422 invalid_secret`): a replace never moves a secret between keys the service made and keys made
+  outside. **Deleting the secret destroys its keys.**
+- **Never exported.** No route serves a private half. The service's own backup is the only copy of
+  keys in its sealed store.
+
+Keys made outside the service - an administrator's `public_keys`, the private halves where the
+service's configuration reads them - only sign: `/keys` on such a secret is `422 invalid_secret`.
+
+The keys are managed by administrators, never by `use` (each requires `update`):
+
+| Method | Path | Answers |
+| --- | --- | --- |
+| `GET` | `/v1/secrets/{name}/keys` | `200 {"managed": true, "keys": [{"key": "sha256:<hex>", "public_key": "<base64 DER>", "created_at": "…"}]}` - `managed` false for keys made outside, which it lists from `public_keys` |
+| `POST` | `/v1/secrets/{name}/keys` | rotate: `201 {"key": "sha256:<hex>", "public_key": "<base64 DER>", "created_at": "…"}`, a new key of the secret's algorithm, beside the others |
+| `DELETE` | `/v1/secrets/{name}/keys/{key}` | retire: `204`; the key leaves `public_keys` and its private half is destroyed. The last key is not retired (`422 invalid_secret`): drop the secret instead. An unknown key is `404 not_found` |
+
+A rotation takes three steps: `POST` a new key; let every verifier trust its public half, then sign
+with it, naming it in the mint's context `key`; `DELETE` the old one. Rotating and retiring change
+the secret's `version` and `updated_at`, and are audited as writes, with the key's fingerprint.
+Other answers are a write's: `401`, `403 no_verb`, `404 not_found`, `503 service_unavailable`.
 
 ### Conditional writes
 
@@ -490,7 +538,7 @@ principals are administrators is the service's configuration.
 | --- | --- | --- |
 | `create` | service | administrators, for secrets and variables; a scoped administrator, for secrets of its types (in `whoami`: `permissions.create`, [above](#identity)) |
 | `use` | secret | the principals a grant names: roles and groups; and those a service's rule names ([Grants](#grants)) |
-| `update` | secret | administrators: replace params / material |
+| `update` | secret | administrators: replace params / material, rotate and retire [signing keys](#signing-keys) |
 | `delete` | secret | administrators |
 | `annotate` | secret | administrators: set the comment |
 | `grant` | secret | administrators, never a scoped one: give and take `use` |
