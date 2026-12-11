@@ -84,7 +84,7 @@ fixes only what a client sees.
     }
   ],
   "capabilities": {"write": true, "annotate": true, "dynamic": true, "delegation": false, "variables": false,
-                   "mint": false}
+                   "mint": false, "keys": false}
 }
 ```
 
@@ -129,7 +129,8 @@ fixes only what a client sees.
   Absent means `false`: a client never calls the mint route, and refuses a material with a computed
   parameter.
 - `capabilities.keys` — whether the service makes and keeps [signing keys](#signing-keys) (the
-  `/keys` resources). Absent means `false`.
+  `/keys` resources). Absent means `false`: a client never calls the `/keys` routes, and the service
+  refuses `mint+sign://generate` (`422 invalid_secret`).
 
 ## Identity
 
@@ -169,14 +170,15 @@ the secret types a [scoped administrator](#permissions) may create.
 | `DELETE` | `/v1/secrets/{name}` | delete — requires `delete` |
 | `PATCH` | `/v1/secrets/{name}` | `{"comment": "…"}` — requires `annotate` |
 | `POST` | `/v1/secrets/{name}/mint` | a [computed parameter](#computed-parameters) from the caller's input — requires `use` |
-| `GET` | `/v1/secrets/{name}/keys` | the [signing keys](#signing-keys) the service keeps for a secret — requires `update` |
-| `POST` | `/v1/secrets/{name}/keys` | rotate: a new signing key — requires `update` |
-| `DELETE` | `/v1/secrets/{name}/keys/{key}` | retire a signing key, destroyed — requires `update` |
+| `GET` | `/v1/secrets/{name}/keys` | the [signing keys](#signing-keys) of a secret — requires `update` (`capabilities.keys`) |
+| `POST` | `/v1/secrets/{name}/keys` | rotate: a new signing key — requires `update` (`capabilities.keys`) |
+| `DELETE` | `/v1/secrets/{name}/keys/{key}` | retire a signing key, destroyed — requires `update` (`capabilities.keys`) |
 
 **Values are the type's.** What a secret's params may hold is the business of the application that
 owns its type (the DuckDB extension that registers it). Neither a service nor a client checks a
 value by its content: a service stores what it is given. A service checks only the values of its
-own types (below).
+own types (below), and what a computed parameter's operation requires
+([Computed parameters](#computed-parameters)).
 
 ### Descriptor
 
@@ -329,7 +331,8 @@ answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
   the operation, the input's SHA-256, the context and the outcome (`ok`, `invalid_input`,
   `rate_limited`, `denied`, `refused`, `not_found`, `error`). Never the input's content or the value.
 - **Writes.** What the reference names, and how a service stores what computes it, is the
-  service's own, not part of the protocol, like a generated parameter's. A service stores what it is
+  service's own, not part of the protocol (except `mint+sign://generate`,
+  [Signing keys](#signing-keys)), like a generated parameter's. A service stores what it is
   given and refuses nothing by value, beyond its own syntax and what an operation requires of the
   secret it reads (`sign`'s `algorithm`, `public_keys`, `signature_context`): a reference it cannot
   parse, an operation it does not serve, or a literal that would be served as a reference (`422
@@ -462,39 +465,66 @@ A service that advertises `capabilities.keys` makes a `sign` secret's keys itsel
 half never exists outside it - no person, installer or job holds one:
 
 - **Asking for keys.** The writer gives `algorithm` (and, as it may, `signature_context`), the
-  computed param's value **`mint+sign://generate`**, and no `public_keys`. Writing such a secret,
-  the service makes one key of the algorithm where its configuration keeps keys - its own sealed
-  store or a key management service; neither the writer nor the secret names it. A service that
-  cannot make a key of that algorithm refuses the write (`422 invalid_secret`). A create that finds
-  the secret (`If-None-Match: *`, `412`) makes none, so a seed run again never makes a second key.
+  computed param's value **`mint+sign://generate`** (matched exactly; a service's own reference
+  syntax never reads it as a key of that name), and no `public_keys`. Writing such a secret, the
+  service makes one key of the algorithm where its configuration keeps keys - its own sealed store
+  or a key management service; neither the writer nor the secret names it. It refuses the write
+  (`422 invalid_secret`) when it cannot make a key of that algorithm, when `public_keys` is given
+  beside `generate`, or when the secret holds another `mint+sign://` reference beside it; a service
+  without `capabilities.keys` refuses `generate` alike. A write that does not store the secret
+  (`412`, `403`, `422`) leaves no key: a key made for it is destroyed. A create that finds the secret
+  (`If-None-Match: *`, `412`) so makes none, and a seed run again never makes a second key. A write
+  that generates may also answer `503 service_unavailable` or `500 service_error`, its key store's.
 - **`public_keys` is generated.** On each read the service serves the public halves of the keys it
   keeps for the secret, from where they live - a rotation made in the key management service itself
-  included. The secret is [dynamic](#dynamic-secrets): its material carries an `expires_at`, a
-  service SHOULD cache the list briefly (a minute) and set `expires_at` to match, and a key store it
-  cannot reach fails the read (`503 service_unavailable`), never an empty list. The computed param
-  is served as stored, `mint+sign://generate`.
-- **A replace keeps the keys.** A `PUT` over such a secret keeps its keys whatever it carries. One
-  that gives `public_keys`, another algorithm, or another value of the computed param is refused
-  (`422 invalid_secret`): a replace never moves a secret between keys the service made and keys made
-  outside. **Deleting the secret destroys its keys.**
+  included. The secret is [dynamic](#dynamic-secrets): `public_keys` is in `redact_keys`, as every
+  generated param, and its material carries an `expires_at`. A service SHOULD cache the list briefly
+  (a minute) and set `expires_at` to match; the cache covers only changes made in the key store
+  itself, since rotate and retire take effect at once. A key store it cannot reach fails the read
+  (`503 service_unavailable`), one that refuses it or holds no key for the secret `500
+  service_error`, never an empty list. The computed param is served as stored,
+  `mint+sign://generate`.
+- **A replace keeps the keys.** A `PUT` over such a secret keeps its keys. It is refused (`422
+  invalid_secret`) when it gives `public_keys`, another algorithm, or drops or changes the computed
+  param - so its material written back is refused for its generated `public_keys`: a replace gives
+  the secret without them. A replace never moves a secret between keys the service made and keys
+  made outside; to stop signing, delete the secret. A replace over a secret that is not a signing
+  one and gives `generate` makes a key, as a create does.
+- **Deleting the secret destroys every one of its keys**, irreversibly: the service never signs with
+  them again, and deletes them, also in a key store that keeps deleted keys for a while. A backup
+  made before still holds them; restoring it restores them.
 - **Never exported.** No route serves a private half. The service's own backup is the only copy of
   keys in its sealed store.
+- **One at a time.** Rotate, retire, replace and delete of one secret are serialized: the last-key
+  rule below holds however requests interleave.
 
 Keys made outside the service - an administrator's `public_keys`, the private halves where the
-service's configuration reads them - only sign: `/keys` on such a secret is `422 invalid_secret`.
+service's configuration reads them - only sign: `POST` and `DELETE` on their `/keys` are `422
+invalid_secret`, and `GET` lists their `public_keys` with `managed: false`, without `created_at`.
+`/keys` on a secret without a `mint+sign://` param is `422 invalid_secret` too.
 
-The keys are managed by administrators, never by `use` (each requires `update`):
+The keys are managed by administrators, never by `use` (each requires `update`, so an administrator,
+who need hold no `use`, sees them here):
 
 | Method | Path | Answers |
 | --- | --- | --- |
-| `GET` | `/v1/secrets/{name}/keys` | `200 {"managed": true, "keys": [{"key": "sha256:<hex>", "public_key": "<base64 DER>", "created_at": "…"}]}` - `managed` false for keys made outside, which it lists from `public_keys` |
-| `POST` | `/v1/secrets/{name}/keys` | rotate: `201 {"key": "sha256:<hex>", "public_key": "<base64 DER>", "created_at": "…"}`, a new key of the secret's algorithm, beside the others |
-| `DELETE` | `/v1/secrets/{name}/keys/{key}` | retire: `204`; the key leaves `public_keys` and its private half is destroyed. The last key is not retired (`422 invalid_secret`): drop the secret instead. An unknown key is `404 not_found` |
+| `GET` | `/v1/secrets/{name}/keys` | `200 {"managed": true, "keys": [{"key": "sha256:<hex>", "public_key": "<base64 DER>", "created_at": "<RFC 3339>"}]}` |
+| `POST` | `/v1/secrets/{name}/keys` | rotate, no body: `201 {"key": …, "public_key": …, "created_at": …}`, a new key of the secret's algorithm, beside the others |
+| `DELETE` | `/v1/secrets/{name}/keys/{key}` | retire: `204`; the key leaves `public_keys` and its private half is destroyed, as when the secret is deleted. The last key is not retired (`422 invalid_secret`): delete the secret instead |
 
-A rotation takes three steps: `POST` a new key; let every verifier trust its public half, then sign
-with it, naming it in the mint's context `key`; `DELETE` the old one. Rotating and retiring change
-the secret's `version` and `updated_at`, and are audited as writes, with the key's fingerprint.
-Other answers are a write's: `401`, `403 no_verb`, `404 not_found`, `503 service_unavailable`.
+- **`key`** answers are `sha256:` and lower-case hex; `public_key` is a SubjectPublicKeyInfo, as in
+  `public_keys`. `{key}` takes the fingerprint in any form the mint's context `key` accepts (hex in
+  any case, with or without `sha256:`), percent-encoded as any path segment. A key the secret does
+  not keep, in any form, is `404 not_found`.
+- **A rotation takes three steps**: `POST` a new key; let every verifier trust its public half, then
+  sign with it, naming it in the mint's context `key`; `DELETE` the old one. A retire stops new
+  signatures only: a client may reuse one it cached (`cache_ttl`) until that runs out.
+- **Version and audit.** Rotating and retiring change the secret's `version` and `updated_at`; a
+  rotation made in the key store itself changes no `version`, as any generated value. Each is audited
+  as a write with the key's fingerprint; a write that generates audits the new key's, and a delete
+  every key it destroys.
+- **Other answers** are a write's: `401`, `403 no_verb`, `403 actor_not_allowed`, `404 not_found`,
+  `503 service_unavailable`, `500 service_error`.
 
 ### Conditional writes
 
@@ -749,9 +779,9 @@ No other trace header (`tracestate`, `baggage`) is defined.
 | `no_verb` | 403 | the caller's roles do not hold the verb |
 | `actor_not_allowed` | 403 | the server may not act for users for this verb |
 | `mint_refused` | 403 | a value generated or computed for the caller could not be made (the detail says why) |
-| `not_found` | 404 | no such secret or variable (or not visible) |
+| `not_found` | 404 | no such secret, variable or signing key (or not visible) |
 | `precondition_failed` | 412 | `If-None-Match` / `If-Match` not met |
-| `invalid_secret` | 422 | the secret does not validate |
+| `invalid_secret` | 422 | the secret does not validate, or a key operation the secret does not allow ([Signing keys](#signing-keys)) |
 | `invalid_input` | 422 | a [mint](#computed-parameters)'s input or context does not compute (one detail for every cause) |
 | `rate_limited` | 429 | a [mint](#computed-parameters) only: the caller made too many; `Retry-After` says when to try again |
 | `service_unavailable` | 503 | try later: the service or what it depends on is unreachable for now |

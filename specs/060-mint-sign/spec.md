@@ -1,4 +1,4 @@
-# Spec 060: `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm
+# Spec 060: `sign` - a computed parameter that signs with a key the service holds; signing keys the service makes
 
 - **Status**: accepted
 - **Date**: 2026-12-11
@@ -18,7 +18,9 @@
 A second mint operation beside `unwrap`: `sign`. The caller sends a digest, or for a pure algorithm the message. The
 service signs it with a private key that never leaves the service, by the algorithm the secret names. It can sign
 whatever the caller signs: a release, a document, a token. One use is hugr-platform re-signing DuckDB extensions with
-the platform's key before its nodes load them, with the key in a vault and no operator holding it.
+the platform's key before its nodes load them, with the key in a vault and no operator holding it. A service may
+also make the keys itself (`capabilities.keys`), list them, rotate them and retire them, so that no person ever holds
+a private half.
 
 This is protocol text only. tresor's client already sends whatever operation a param's reference names
 (`corp.mint`, `secret_compute`). The reference server does not serve `sign`, and tresor-server is to serve it (its
@@ -82,7 +84,7 @@ a signing key no person or job holds:
 - The writer gives `algorithm` and the computed param `mint+sign://generate`, with no `public_keys`. The service makes
   one key where its configuration keeps keys: its own sealed store, Vault/OpenBao Transit or Azure Key Vault. Neither
   the writer nor the secret names the backend. A backend that cannot make that algorithm refuses the write (`422`).
-  A create that finds the secret (`412`) makes no key.
+  A create that finds the secret (`412`) makes no key. A write that does not store the secret leaves no key.
 - `public_keys` is generated on each read from where the keys live (a dynamic secret: `expires_at`, about a minute of
   cache, `503` and never an empty list when the store is unreachable). The service never writes a param the writer
   did not give. A rotation made in Vault itself shows at once.
@@ -93,8 +95,13 @@ a signing key no person or job holds:
   - The `GET` answer's `managed` tells an administrator which kind of secret it is.
   - Rotation is an operation, not a replace a client must build: `POST` a key, let the verifiers trust it, sign
     naming it, then `DELETE` the old one.
-  - The last key is not retired, and keys made outside refuse `/keys` (`422 invalid_secret`).
-  - Rotate and retire bump the secret's `version` and are audited as writes.
+  - The last key is not retired.
+  - Keys made outside refuse `POST` and `DELETE` (`422 invalid_secret`). `GET` lists them with `managed: false`, which
+    is an administrator's only view of them, since an administrator holds no `use`.
+  - Rotate and retire bump the secret's `version` and take effect at once. They are audited as writes.
+  - Rotate, retire, replace and delete of one secret are serialized, so the last-key rule holds however requests
+    interleave.
+  - A generated `public_keys` is in `redact_keys`, as every generated param. Material written back is refused for it.
 
 The protocol stays version 1: an operation and the `/keys` resources are additions a service may ignore (the latter
 advertised by `capabilities.keys`). A service that does not serve `sign`
@@ -112,6 +119,12 @@ refuses a write that references it (`422 invalid_secret`), so no reader ever mee
 - The private key never leaves the service. The signature is checked before the answer, which fails closed on a
   misconfigured backend.
 - The audit keeps the input's SHA-256, as for every operation, never the input itself.
+- **Signing keys.**
+  - `/keys` requires `update`, never `use`.
+  - No route serves a private half.
+  - Deleting the secret destroys every key it has, irreversibly, including in a store that keeps deleted keys for a
+    while. A backup made before still holds them, and restoring one restores them.
+  - A retire stops new signatures only. A signature a client cached runs out with its `cache_ttl`.
 
 ## Testing
 
