@@ -396,15 +396,15 @@ every such param of it, whatever its type, and the caller chooses only the key a
   new algorithm is a new name, not a change of the request's shape.
 - **`public_keys`** (`VARCHAR[]`) - the keys it signs with, each base64 DER SubjectPublicKeyInfo
   (for ML-DSA and SLH-DSA, the IETF LAMPS profiles: a `hash-` algorithm's key is its set's, with the
-  pure set's identifier), served as a plain param: written by an administrator for keys made
-  outside the service, or generated on each read for keys the service made ([Signing
-  keys](#signing-keys)). The keys a `sign` may use are exactly those `public_keys` serves at that
-  moment: a key whose public half is not one of them is never used. Each fits the algorithm, whose
-  name alone fixes the key's type: an RSA key of exactly the name's size for `rsa-<bits>-*`, the
-  curve for `ecdsa-*`, an Ed25519 key for `ed25519`, the parameter set's key for `ml-dsa-*`,
-  `slh-dsa-*` and their `hash-` forms. A key is named by its fingerprint,
-  the SHA-256 of its DER in hex, compared case-insensitively, with or without a `sha256:` prefix.
-  During a rotation the secret lists more than one.
+  pure set's identifier), served as a plain param: written by an administrator for keys made outside
+  the service, or generated on each read for keys the service made ([Signing keys](#signing-keys)).
+  The keys a `sign` may use are exactly those `public_keys` serves at that moment: a key whose
+  public half is not one of them is never used. Each fits the algorithm, whose name alone fixes the
+  key's type: an RSA key of exactly the name's size for `rsa-<bits>-*`, the curve for `ecdsa-*`, an
+  Ed25519 key for `ed25519`, the parameter set's key for `ml-dsa-*`, `slh-dsa-*` and their `hash-`
+  forms. A key is named by its fingerprint, the SHA-256 of its DER in hex, compared
+  case-insensitively, with or without a `sha256:` prefix. During a rotation the secret lists more
+  than one.
 - **`signature_context`** (optional; ML-DSA, SLH-DSA and their `hash-` forms only) - the context
   string FIPS 204 and 205 sign with: the param's UTF-8 bytes, at most 255 (a binary context cannot be
   expressed), absent meaning empty; a plain param, so a verifier can read it. The caller never
@@ -428,8 +428,8 @@ The request:
 
 | `algorithm` | Input | Value |
 | --- | --- | --- |
-| `rsa-{2048,3072,4096}-pkcs1v15-{sha256,sha384,sha512}` | the digest: 32, 48, 64 bytes | RSASSA-PKCS1-v1_5 (RFC 8017) by a key of that many bits, EMSA-PKCS1-v1_5 from its step 2: the digest DER-encoded in a `DigestInfo` with that hash's identifier; 256, 384, 512 bytes |
-| `rsa-{2048,3072,4096}-pss-{sha256,sha384,sha512}` | the digest: 32, 48, 64 bytes | RSASSA-PSS (RFC 8017) by a key of that many bits, MGF1 with the same hash, a salt as long as the hash; 256, 384, 512 bytes |
+| `rsa-{2048,3072,4096}-pkcs1v15-{sha256,sha384,sha512}` | the digest: 32, 48, 64 bytes | RSASSA-PKCS1-v1_5 (RFC 8017) by a key of that many bits, EMSA-PKCS1-v1_5 from its step 2: the digest DER-encoded in a `DigestInfo` with that hash's identifier; as long as the modulus: 256, 384, 512 bytes for 2048, 3072, 4096 bits |
+| `rsa-{2048,3072,4096}-pss-{sha256,sha384,sha512}` | the digest: 32, 48, 64 bytes | RSASSA-PSS (RFC 8017) by a key of that many bits, MGF1 with the same hash, a salt as long as the hash; as long as the modulus: 256, 384, 512 bytes for 2048, 3072, 4096 bits |
 | `ecdsa-p256-sha256`, `ecdsa-p384-sha384` | the digest: 32, 48 bytes | ECDSA (FIPS 186-5), ASN.1 DER `SEQUENCE {r, s}` |
 | `ed25519` | the message | Ed25519 (RFC 8032, pure), 64 bytes |
 | `ml-dsa-44`, `-65`, `-87` | the message | ML-DSA (FIPS 204): 2420, 3309, 4627 bytes |
@@ -438,9 +438,9 @@ The request:
 | `hash-slh-dsa-sha2-128{s,f}-sha256`, `hash-slh-dsa-sha2-{192,256}{s,f}-sha512` | the digest: 32, 64 bytes | HashSLH-DSA (FIPS 205) with that pre-hash, sized as the pure one |
 | `hash-slh-dsa-shake-128{s,f}-shake128`, `hash-slh-dsa-shake-{192,256}{s,f}-shake256` | the digest: 32, 64 bytes | HashSLH-DSA (FIPS 205) with that pre-hash, sized as the pure one |
 
-(Braces list names: `slh-dsa-sha2-128s` and `rsa-3072-pss-sha384` are each one. DuckDB's extension
-signature, for instance, is `rsa-2048-pkcs1v15-sha256` over the SHA-256 of the concatenated SHA-256 digests of the
-file's 1 MiB chunks, before its trailing 256-byte signature.)
+(Braces list names: `slh-dsa-sha2-128s` is one, `rsa-3072-pss-sha384` another. DuckDB's extension
+signature, for instance, is `rsa-2048-pkcs1v15-sha256` over the SHA-256 of the concatenated SHA-256
+digests of the file's 1 MiB chunks, before its trailing 256-byte signature.)
 
 - **Fail closed**: before it answers, the service verifies the signature with the chosen key's public
   half, whatever the algorithm. A private key that is not its other half never yields a signature:
