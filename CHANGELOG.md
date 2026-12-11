@@ -7,6 +7,13 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The protocol's `sign`** (specs/060), a computed parameter's second operation. It signs a SHA-256 digest the
+  caller computed with a private key the service holds, for whatever the caller signs: an RSA PKCS#1 v1.5 signature
+  by one of the keys the secret lists in `public_keys`, chosen by `key`. It is protocol text only. tresor's client
+  already sends any operation a reference names. The reference server does not serve `sign`; tresor-server does.
+
 ## [0.3.0] - 2026-12-10
 
 For DuckDB v2.0.1. On a duckdb-acl node it needs duckdb-acl with the `acl_connection` contract 4 (duckdb-ext-common

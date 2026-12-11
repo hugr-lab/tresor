@@ -293,9 +293,9 @@ read back and written again keeps it.
 answers `200 {"value": "<base64>"}`, optionally with `"cache_ttl": <seconds>`.
 
 - **Bytes.** `input` and `value` are base64, standard alphabet, padded. The input is at most 64 KiB;
-  a service caps each operation lower (`unwrap`: 512 bytes).
+  a service caps each operation lower (`unwrap`: 512 bytes; `sign`: 32).
 - **`context`** (optional) — an object of strings, keys of the operation's own (`unwrap`:
-  `thumbprint`, `padding`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
+  `thumbprint`, `padding`; `sign`: `key`, `algorithm`). It is not secret: a service audits it. A service MAY ignore a key it does not know.
 - **Permission.** Requires `use`, as a material read. Under a delegation grant: the grant's user's
   own, the result made for that user ([Delegation](#delegation)). A secret the caller
   cannot see is `404`, as every read; an `operation` the param does not name (an operation is lower
@@ -378,6 +378,44 @@ type **`tresor_unwrap_key`** holding `keys` (one text of one or more PEM blocks,
 redacted, referenced as `mint+unwrap://key/<name>`. A write that references a key secret is refused
 unless the writer holds `update` on it (`422 invalid_secret`). A certificate that matches none of its keys
 is not refused at write: such an unwrap is `invalid_input`, as any.
+
+#### `sign`
+
+It signs a digest with a private key the service holds, which never leaves it: whatever the caller
+hashed - a release, a document, a token - for any verifier of the key's public half; one use is a
+DuckDB extension re-signed with a platform's own key (tresor specs/060). It is defined by the params
+of the secret it reads, whatever the secret's type:
+
+- **The keys**: the public keys the secret lists, `public_keys` (`VARCHAR[]`, base64 DER
+  SubjectPublicKeyInfo - the form DuckDB's `.well-known/duckdb-extension-repo.json` lists a
+  repository's keys in), served as plain params to a `use` holder. They are the only keys the
+  operation signs with: a key whose public half is not one of them is never used. A key is named by
+  its fingerprint, the SHA-256 of its DER in hex, compared case-insensitively, with or without a
+  `sha256:` prefix (as DuckDB shows one). During a rotation the secret lists more than one.
+- **Input**: a SHA-256 digest the caller computed, 32 bytes; the service hashes nothing. Another size
+  is `invalid_input`. (For a DuckDB extension, the digest DuckDB verifies: the SHA-256 of the
+  concatenated SHA-256 digests of the file's 1 MiB chunks, the signature's 256 bytes excluded.)
+- **Context**: `key` - the fingerprint of the key to sign with, required when the secret lists more
+  than one, so that a caller moves to a new key only once every verifier trusts its public half. A
+  missing `key` where it is required, or one the secret does not list, is `invalid_input`.
+  `algorithm` (optional) - the signature scheme; this page defines `rsa-pkcs1v15-sha256`, the
+  default. A scheme the service does not serve, or one the named key cannot sign with, is
+  `invalid_input`.
+- **Value** (`rsa-pkcs1v15-sha256`): the RSA PKCS#1 v1.5 signature over the digest's SHA-256
+  `DigestInfo`, as long as the key's modulus (256 bytes for RSA 2048, the size DuckDB reads). Before
+  it answers, the service verifies the signature with the named public key: a private key that is
+  not that key's other half never yields a signature, and the answer is `500 service_error` (an
+  operator must act).
+- **Permission**: `use` on such a secret signs whatever digest its holder sends, so its holder speaks
+  for the key to every verifier that trusts it. A service grants it to the signer alone.
+- **Cache**: a v1.5 signature is deterministic, so a service MAY answer `cache_ttl`.
+- **Audit** adds the key's fingerprint, its size and the scheme. The digest is not secret; a service
+  MAY audit it as is.
+
+Where the private keys live is the service's own, as for every operation: a key management
+service's signing, or a key secret of the service's own type as for `unwrap`. The reference server
+does not serve `sign`: a write that references it is refused there as an operation it does not serve
+(`422 invalid_secret`), and the conformance suite does not drive it.
 
 ### Conditional writes
 
