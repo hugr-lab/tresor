@@ -10,8 +10,8 @@ All notable changes to tresor are documented here. The format follows
 ### Added
 
 - **The protocol's `sign`** (specs/060): a computed parameter's second operation, for whatever the caller signs.
-  - The secret names the algorithm from an open registry: RSA PKCS#1 v1.5 and PSS, ECDSA P-256/P-384 (DER), Ed25519,
-    ML-DSA and SLH-DSA, pure or prehashed.
+  - The secret names the algorithm from an open registry: RSA PKCS#1 v1.5 and PSS (2048/3072/4096 bits, in the name),
+    ECDSA P-256/P-384 (DER), Ed25519, ML-DSA and SLH-DSA, pure or prehashed.
   - The secret lists its keys in `public_keys`, and the context's `key` chooses one. The private key never leaves the
     service, which verifies each signature before it answers.
   - **Keys the service makes** (`mint+sign://generate`): the key is made where the service keeps keys, so its private
