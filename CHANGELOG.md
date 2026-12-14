@@ -18,7 +18,8 @@ All notable changes to tresor are documented here. The format follows
     half never exists outside the service. `public_keys` is then generated from the key store, and `rotation_period`
     is handed to a store that rotates by itself. Deleting the secret destroys its keys, and no route exports one.
   - Protocol text only. tresor's client already sends any operation a reference names. The reference server does not
-    serve `sign`; tresor-server is to.
+    serve `sign`. tresor-server serves it from 0.11.0, with all but SLH-DSA and the `hash-` forms, which it refuses
+    (`422`). From 0.11.1 it also keeps keys in Azure Key Vault, AWS KMS and Google Cloud KMS.
 
 ## [0.3.0] - 2026-12-10
 

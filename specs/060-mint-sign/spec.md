@@ -1,6 +1,7 @@
 # Spec 060: `sign` - a computed parameter that signs with a key the service holds; keys the service makes
 
-- **Status**: accepted; amended 2026-12-11 (the RSA key size in the algorithm's name, below)
+- **Status**: implemented (tresor-server 0.11.0, its spec 045; keys in cloud key services from 0.11.1, its spec 046);
+  amended 2026-12-11 (the RSA key size in the algorithm's name, below)
 - **Date**: 2026-12-11
 - **Author**: hugr lab
 - **Asked by**: tresor-server's session, for hugr-platform spec 021, which re-signs DuckDB extensions. The owner
@@ -23,8 +24,8 @@ also make the key itself (`mint+sign://generate`), so that no person ever holds 
 store's (`rotation_period`) or a new secret.
 
 This is protocol text only. tresor's client already sends whatever operation a param's reference names
-(`corp.mint`, `secret_compute`). The reference server does not serve `sign`, and tresor-server is to serve it (its
-spec 045).
+(`corp.mint`, `secret_compute`). The reference server does not serve `sign`; tresor-server serves it from 0.11.0
+(its spec 045; below).
 
 ## Problem
 
@@ -141,7 +142,31 @@ refuses a write that references it (`422 invalid_secret`), so no reader ever mee
 
 - Protocol text only: the docs build, with no broken anchors.
 - The reference server does not serve `sign`, and the conformance suite does not drive it.
-- tresor-server is to test `sign` in Go (its spec 045).
+- tresor-server tests `sign` in Go (its specs 045 and 046):
+  - against its sealed store, OpenBao 2.4.1 and Vault 2.1.1;
+  - against fakes of the cloud key services at their APIs. Live runs there are still to come.
+
+  tresor's conformance suite, pinned there at 55300ea, still passes on every store it runs with. It has no `sign`
+  cases.
+
+## Implemented in tresor-server
+
+- **0.11.0** (its spec 045):
+  - It serves RSA PKCS#1 v1.5 and PSS, ECDSA P-256/P-384, Ed25519 and ML-DSA-44/65/87, the last with
+    `signature_context`.
+  - It refuses SLH-DSA and the `hash-` forms (`422 invalid_secret`): Go has no SLH-DSA.
+  - It makes keys (`generate`) in its sealed store or in Vault/OpenBao Transit. ML-DSA in Transit is Vault
+    Enterprise's only; community Vault and OpenBao refuse it, which the service answers `422`.
+- **0.11.1** (its spec 046):
+  - Keys can also live in Azure Key Vault, AWS KMS or Google Cloud KMS: made there, or a key made outside attached by
+    the service's own reference (`mint+sign://azkv/<vault>/<key>`) within an allowlist.
+  - `rotation_period` is accepted only for Key Vault. AWS and Google rotate no asymmetric key, so there it is `422`,
+    and rotating means a new secret.
+  - The deletion delays, which the service documents:
+    - AWS keeps a deleted key pending, unusable, for 7 days at least.
+    - Google destroys a version on a schedule of 24 hours at least, and never deletes the key's name.
+    - Key Vault under purge protection keeps a deleted key recoverable until its retention ends. The service never
+      signs with it again, and it logs the refused purge.
 
 ## Alternatives considered
 
