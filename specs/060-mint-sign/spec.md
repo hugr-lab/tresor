@@ -1,6 +1,7 @@
 # Spec 060: `sign` - a computed parameter that signs with a key the service holds; keys the service makes
 
-- **Status**: accepted; amended 2026-12-11 (the RSA key size in the algorithm's name, below)
+- **Status**: implemented (tresor-server 0.11.0, its spec 045; keys in cloud key services from 0.11.1, its spec 046);
+  amended 2026-12-11 (the RSA key size in the algorithm's name, below)
 - **Date**: 2026-12-11
 - **Author**: hugr lab
 - **Asked by**: tresor-server's session, for hugr-platform spec 021, which re-signs DuckDB extensions. The owner
@@ -23,8 +24,8 @@ also make the key itself (`mint+sign://generate`), so that no person ever holds 
 store's (`rotation_period`) or a new secret.
 
 This is protocol text only. tresor's client already sends whatever operation a param's reference names
-(`corp.mint`, `secret_compute`). The reference server does not serve `sign`, and tresor-server is to serve it (its
-spec 045).
+(`corp.mint`, `secret_compute`). The reference server does not serve `sign`; tresor-server serves it from 0.11.0
+(its spec 045; below).
 
 ## Problem
 
@@ -141,7 +142,42 @@ refuses a write that references it (`422 invalid_secret`), so no reader ever mee
 
 - Protocol text only: the docs build, with no broken anchors.
 - The reference server does not serve `sign`, and the conformance suite does not drive it.
-- tresor-server is to test `sign` in Go (its spec 045).
+- tresor-server tests `sign` in Go (its specs 045 and 046):
+  - against its sealed store, OpenBao 2.4.1 and Vault 2.1.1;
+  - against fakes of the cloud key services at their REST or SDK boundary, and live against Azure Key Vault
+    (2026-12-12, with the documented custom role only). Live runs against AWS KMS and Cloud KMS are still to come.
+
+  tresor's conformance suite, pinned there at 55300ea, still passes on every state store it runs with (memory,
+  SQLite, PostgreSQL, SQL Server, Kubernetes). It has no `sign` cases.
+
+## Implemented in tresor-server
+
+- **0.11.0** (its spec 045):
+  - In its own sealed store it serves RSA PKCS#1 v1.5 and PSS, ECDSA P-256/P-384, Ed25519 and ML-DSA-44/65/87, the
+    last with `signature_context` (in that store only). Other key stores serve fewer.
+  - It refuses SLH-DSA and the `hash-` forms (`422 invalid_secret`): Go's standard library has neither SLH-DSA nor
+    HashML-DSA, and the service verifies every signature before it answers.
+  - It makes keys (`generate`) in its sealed store or in Vault/OpenBao Transit, where `rotation_period` becomes
+    `auto_rotate_period`. Transit makes ML-DSA keys only in Vault Enterprise; community Vault and OpenBao refuse
+    them, which the service answers `422`.
+  - It attaches keys made outside: a key record (`mint+sign://key/<name>`) or an operator's Transit key
+    (`mint+sign://transit/<mount>/<key>`, within its allowlist).
+- **0.11.1** (its spec 046):
+  - Keys can also live in Azure Key Vault, AWS KMS or Google Cloud KMS. They are made there, or attached: a key an
+    operator made, through a configured source (`mint+sign://azkv/<vault>/<key>`, `…/aws/<key>`,
+    `…/gcp/<project>/<location>/<keyring>/<key>`), within its allowlist's `sign_keys`.
+  - Of the cloud stores only Key Vault rotates, so only it takes `rotation_period` (in whole days, at least 7), as
+    Transit does. AWS and Google rotate no asymmetric key: there it is `422`, and rotating means a new secret.
+  - The deletion delays, which the service documents:
+    - AWS keeps a deleted key pending, unusable, for 7 days: the shortest window KMS allows, which the service asks
+      for.
+    - Google destroys a made key's versions after the key's destroy schedule: 30 days, Cloud KMS's default, since the
+      service sets none. It never deletes the key's name.
+    - Key Vault, when it refuses the purge (purge protection, or a role without `keys/purge/action`), keeps the key
+      recoverable until its retention ends, and the service logs that.
+
+    Within these windows the store's administrator can still restore a key. The service never signs with it again
+    and has asked the store to delete it: the protocol's "also in a store that keeps deleted keys for a while".
 
 ## Alternatives considered
 
