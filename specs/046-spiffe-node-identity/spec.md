@@ -37,10 +37,9 @@ SPIRE after it attested the node, is the assertion.
   short-lived SVIDs (minutes), rotated by the agent. Keycloak accepts a JWT-SVID as a client's credential
   ("federated client authentication", identity provider type `spiffe`, a preview feature); Entra, Okta and others
   accept one when SPIRE's OIDC discovery provider is configured as a federated issuer.
-- tresor can read an SVID today (`ASSERTION_FILE`, written by `spiffe-helper`), but always sends it as
-  `jwt-bearer`. Keycloak's SPIFFE authentication expects its own type (the IETF draft "OAuth SPIFFE Client
-  Authentication": `urn:ietf:params:oauth:client-assertion-type:jwt-spiffe`). The spike confirms which one
-  Keycloak takes.
+- Before this spec tresor could read an SVID (`ASSERTION_FILE`, written by `spiffe-helper`), but always sent it as
+  `jwt-bearer`. Keycloak's SPIFFE authentication takes only its own type (the IETF draft "OAuth SPIFFE Client
+  Authentication": `urn:ietf:params:oauth:client-assertion-type:jwt-spiffe`), as the spike confirmed.
 
 ## Design
 
@@ -138,8 +137,8 @@ with `--features=spiffe`; the identity provider type `spiffe` and the client aut
 available when the feature is on and the realm has an identity provider of type `spiffe` for the trust domain;
 the spike checks both before anything else (Keycloak's server info and the realm's identity providers). tresor
 cannot see it from outside - an IdP's discovery does not advertise it - so the type stays the secret's to name,
-defaulting to `jwt-spiffe` with source `spiffe`; a Keycloak without the feature answers `invalid_client`, and the
-login's error says to check the feature and the realm's identity provider. Where it is not available:
+defaulting to `jwt-spiffe` with source `spiffe`. A Keycloak without the feature answers `invalid_client`, which the
+login's error passes on as it is: check the feature and the realm's identity provider then. Where it is not available:
 - a Keycloak can still federate SPIRE as an OIDC identity provider (`federated-jwt` with an IdP of type OpenID
   Connect, SPIRE's `jwt_issuer` set and its OIDC discovery reachable): `ASSERTION_TYPE 'jwt-bearer'`;
 - another IdP that federates OIDC issuers (Entra, Okta): the same.
@@ -215,12 +214,13 @@ optional protocol capability of its own, a later spec.
 - **The spike** (`examples/spiffe-spike/`, by hand, docker): SPIRE server + agent + OIDC discovery provider,
   Keycloak with an IdP of type `spiffe`, the reference server. Its console (a local web page) runs each step and
   shows what happened, never a token: whether Keycloak's SPIFFE support is available (the feature, the realm's
-  identity provider), the SVID's claims, Keycloak's answer to each assertion type, tresor's login
-  today (`ASSERTION_FILE`, `jwt-bearer`), the proposed option (refused until it exists), and a node with another
-  SPIFFE ID refused.
-- **When implemented**: the fake IdP (`test/fake/`) accepts `jwt-spiffe` assertions for a client bound to a SPIFFE
-  ID; sqllogictests for the option's validation and for each refusal before sending (`sub`, `aud`, `exp`); the
-  spike becomes a live check (`scripts/live/`), as specs/027's Keycloak-in-kind.
+  identity provider), the SVID's claims, Keycloak's answer to each assertion type, tresor's login with a bare
+  `ASSERTION_FILE` (`jwt-bearer`: refused) and with `ASSERTION_SOURCE 'spiffe'`, and another workload's SVID refused
+  by tresor and by Keycloak.
+- **sqllogictests** (`service_identities.test`): the fake IdP (`test/fake/`) takes `jwt-spiffe` assertions for a client
+  bound to a SPIFFE ID; the options' validation, each refusal before sending (`sub`, `aud`, `exp`), and a node acting
+  for acl sessions - the exchange's proof is the SVID, checked again at each one.
+- **Live** (`scripts/live/spiffe_keycloak.sh`): the node's own login, as specs/027's check 5 (below).
 
 ## What the spike found (2026-10-29)
 
@@ -314,7 +314,8 @@ SPIFFE login as `jwt-bearer`. A NULL option is now not stored (`test/sql/attach_
 - duckdb-ext-common: `ClientAuth.assertion_type` - done (its spec 019), tagged v0.16.0, the pin on the tag.
 - tresor: `ASSERTION_TYPE`, `ASSERTION_SOURCE 'spiffe'`, `SPIFFE_ID`, the checks, the fake IdP's SPIFFE client, the
   docs (`pipelines.md`'s SPIFFE section) - done.
-- The live check - done: specs/027's check 5, below.
+- The live check - done: specs/027's check 5, above. Not tried live: a token exchange (acting for acl sessions) with
+  an SVID as the client's proof at Keycloak's preview authenticator; the fake covers tresor's side of it.
 - tresor-server: path B - done (its spec 038, v0.8.5); tresor's side: specs/047 (`TOKEN_FILE`).
 
 ## Review changes (2026-11-13, hugr lab)

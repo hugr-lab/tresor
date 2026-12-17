@@ -63,7 +63,7 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [043](043-page-token/spec.md) | the application's own login - its access token handed over (`tresor_web_token`), no second login | implemented |
 | [044](044-wasm-threads-memory/spec.md) | wasm_threads that a threads DuckDB-wasm can load - shared memory (`USE_WASM_THREADS`) | implemented |
 | [045](045-architecture-0.1/spec.md) | the architecture as of 0.1 - what tresor is after specs 002-044 | accepted |
-| [046](046-spiffe-node-identity/spec.md) | a node proves itself with SPIFFE - a JWT-SVID as its federated assertion (a spike) | implemented |
+| [046](046-spiffe-node-identity/spec.md) | a node proves itself with SPIFFE - a JWT-SVID as its federated assertion | implemented |
 | [047](047-token-file/spec.md) | TOKEN_FILE - the service's bearer token from a file a platform rotates (SPIFFE path B) | implemented |
 | [048](048-mint-input/spec.md) | a computed parameter - a value the service computes from the caller's bytes (a backup key's unwrap), behind a storage-neutral contract; public params in descriptors | implemented (amended by 050: no public params) |
 | [049](049-release-0.2.0/spec.md) | tresor 0.2.0 - computed parameters, SPIFFE, TOKEN_FILE, for DuckDB 2.0.0 | withdrawn (superseded by 051) |

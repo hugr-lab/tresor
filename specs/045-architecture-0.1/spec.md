@@ -111,7 +111,7 @@ is sent to the service when the statement has one.
 
 The OIDC core of duckdb-ext-common is the built-in HTTP client (OpenSSL, DuckDB's `ca_cert_file` beside the
 system's roots); `tresor_http_client = 'duckdb'` uses DuckDB's HTTP client instead, the only one in wasm. Both
-obey `enable_external_access` and `allowed_directories`. Linux, macOS, Windows (x64, arm64), wasm (`wasm_eh`,
+obey `enable_external_access` and `allowed_directories`. Linux, macOS, Windows (x64; arm64 from 0.2.0), wasm (`wasm_eh`,
 `wasm_threads`). tresor can be built into another extension (`tresor_sources.cmake`, `LoadTresorCore`, 024).
 
 ### Pins

@@ -190,7 +190,8 @@ CREATE SECRET node (TYPE tresor, SCOPE 'tresor:secrets.corp.example', FLOW 'fede
 ```
 
 This is the same `FLOW 'federated'` as for [Kubernetes](#kubernetes): SPIFFE is one more platform whose token is the
-job's assertion, not a flow of its own. Checked against Entra with SPIRE 1.13.0 (by tresor-server's stand).
+job's assertion, not a flow of its own. Checked against Entra with SPIRE 1.13.0 (by tresor-server's stand); not
+checked yet against Okta or Keycloak's OpenID Connect provider type.
 
 **A secrets service that trusts SPIRE itself**, with no identity provider in between, takes the SVID as the
 bearer token: `FLOW 'token'` with `TOKEN_FILE` and `SPIFFE_ID`. spiffe-helper asks for an SVID whose audience is the
