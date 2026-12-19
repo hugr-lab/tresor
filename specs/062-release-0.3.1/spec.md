@@ -3,9 +3,10 @@
 - **Status**: in preparation - the version PR (this one); the tag on its merged commit
 - **Date**: 2026-12-19
 - **Author**: hugr lab
-- **Asked by**: the owner (2026-12-19). 0.3.0 never reached the community repository: its build there failed at the
-  Windows runners' ccache setup (community-extensions #3959), and a rebuild needs a new `repo.ref`. So 0.3.1 is cut
-  from main, with specs/061, and numbered 0.3.1 (the owner's choice).
+- **Asked by**: the owner (2026-12-19). 0.3.0 never reached the community repository: its build there failed at
+  windows_arm64's ccache setup (community-extensions #3959), and a merge rebuilds there only on a new `repo.ref` (the
+  maintainers' dispatch that #4007 asked for has not come). So 0.3.1 is cut from main, with specs/061, and numbered
+  0.3.1 (the owner's choice).
 
 ## Summary
 
@@ -19,10 +20,10 @@ What 0.3.1 carries since 0.3.0:
 - the protocol's `sign` (specs/060), text only: the client is unchanged.
 
 **On a duckdb-acl node** 0.3.1 needs duckdb-acl on contract 5 (83ba6e2 or later), and an audit consumer built for
-`tresor_audit` 2 (acl-otel #67). The versions refuse each other, so an acl on contract 4 refuses this tresor. The
-change is a minor version's by the rule of specs/058. The owner chose 0.3.1, and the CHANGELOG states the
-requirement. duckdb-acl is not in the community repository: it reaches a node built in, with tresor, through
-hugr-node. Everywhere else nothing changes from 0.3.0.
+`tresor_audit` 2 (acl-otel's spec 033, acl-otel #67). The versions refuse each other, so an acl on contract 4
+refuses this tresor. The change is a minor version's by specs/058's reasoning. The owner chose 0.3.1, and the
+CHANGELOG states the requirement. duckdb-acl is not in the community repository: it reaches a node built in, with
+tresor, through hugr-node. Everywhere else nothing changes from 0.3.0.
 
 ## The gate
 
@@ -47,15 +48,18 @@ The gate is tresor's own:
      community-extensions #4007 added; `repo.ref` stays at v0.3.0's commit until the tag;
    - specs/058 says 0.3.0 never reached community;
    - `CLAUDE.md`'s line on acting sessions says what specs/061 does: nothing served across statements.
-2. **The gate**: as above, and CI green on this PR's merged commit.
+2. **The gate**: as above, and CI (macOS included) and the Distribution build green on this PR's merged commit.
 3. **The tag `v0.3.1`** on that commit, then the Distribution build of the tag; `SELECT tresor_version()` on its
-   artifact answers `v0.3.1`. The GitHub release.
+   artifact answers `v0.3.1`. pages.yml snapshots the docs as 0.3.1. The GitHub release.
 4. **`repo.ref`** becomes the tagged commit's full SHA (a small PR).
 5. **Publishing**: community-extensions #4007 (open, asking for a rebuild of 0.3.0) takes the version and `repo.ref`,
-   which starts the build there. Then `INSTALL tresor FROM community` is checked on macOS, linux_arm64 (docker) and
-   Windows.
+   with its title and description rewritten for 0.3.1, which starts the build there. Then `INSTALL tresor FROM
+   community` is checked on macOS, linux_arm64 (docker) and Windows.
+6. **After**: hugr-node #92 may move its tresor pin from 5368042 to the tag; the extension's code is 5368042's (this
+   PR touches no `src/`).
 
-Steps 3 to 5 are outward and cannot be undone: each waits for the owner's word.
+Steps 3 to 5 are outward and cannot be undone: each waits for the owner's word. If the tag slips past 2026-12-19,
+the CHANGELOG's date moves with it.
 
 ## Testing
 

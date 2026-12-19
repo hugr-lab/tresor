@@ -9,11 +9,11 @@ All notable changes to tresor are documented here. The format follows
 
 ## [0.3.1] - 2026-12-19
 
-For DuckDB v2.0.1. The first version in the community repository since 0.2.0: 0.3.0's build there failed at the
-Windows runners' ccache setup (community-extensions #3959) and was never published. On a duckdb-acl node it needs
+For DuckDB v2.0.1. The first version in the community repository since 0.2.0: 0.3.0's build there failed at
+windows_arm64's ccache setup (community-extensions #3959) and was never published. On a duckdb-acl node it needs
 duckdb-acl with the `acl_connection` contract 5 (duckdb-ext-common v0.20.0, duckdb-acl 83ba6e2 or later) and an
-audit consumer built for `tresor_audit` 2 (acl-otel #67); an acl on contract 4 refuses it. Neither is in the
-community repository: they reach a node, with tresor, through hugr-node.
+audit consumer built for `tresor_audit` 2 (acl-otel's spec 033, acl-otel #67); an acl on contract 4 refuses it.
+Neither is in the community repository: they reach a node, with tresor, through hugr-node.
 
 ### Added
 
@@ -46,9 +46,10 @@ community repository: they reach a node, with tresor, through hugr-node.
 
 ### Changed
 
-- **duckdb-ext-common 023** (specs/061): `acl_connection` 5 (`Principal::actor`, `AclSessionView::statement`) and
-  `tresor_audit` 2 (`actor`, `actor_session`). On a duckdb-acl node tresor needs an acl with the contract 5, and an
-  audit consumer (acl-otel) built for `tresor_audit` 2 - the versions refuse each other.
+- **duckdb-ext-common v0.20.0** (its spec 023; specs/061): `acl_connection` 5 (`Principal::actor`,
+  `AclSessionView::statement`) and `tresor_audit` 2 (`actor`, `actor_session`). On a duckdb-acl node tresor needs an
+  acl with the contract 5, and an audit consumer (acl-otel) built for `tresor_audit` 2 - the versions refuse each
+  other.
 
 ## [0.3.0] - 2026-12-10
 
