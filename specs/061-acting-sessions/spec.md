@@ -3,93 +3,129 @@
 - **Status**: draft
 - **Date**: 2026-12-19
 - **Author**: hugr lab
-- **Asked by**: duckdb-acl spec 223 (a service's pool acts for its users) and duckdb-ext-common spec 023
-  (`Principal::actor`, ACLA 5 / ACLC 5). The owner, 2026-12-19: delegation and the user's context work under
-  impersonation from the first version; tresor keeps no cache for impersonated calls - "доступ может утекать"
-  ("access may leak").
+- **Asked by**: duckdb-acl spec 223 (a service's pool runs a statement as its user) and duckdb-ext-common spec 023
+  (`Principal::actor`, `AclSessionView::statement`; ACLA 5 / ACLC 5 / TRSA 2). The owner, 2026-12-19: delegation and
+  the user's context work under impersonation from the first version; tresor keeps no cache for impersonated calls -
+  "доступ может утекать" ("access may leak"); for the user it is stateless - the user's context lives inside the
+  user's statement.
 
 ## Summary
 
 duckdb-acl spec 223 lets a service's pool session run statements as its users: each call carries the user's token,
 and acl decides the statement as the user's on the pool's connection. For each user of a pool session acl keeps a
 record in its session map - no connection, no state - whose `principal.actor` names the pool (ext-common spec 023);
-this spec calls it an **acting session**. For tresor it is a session like any other: the observer gets the user's
-token at its open, exchanges it and holds a delegation grant (specs/008, platform spec 019), and a call in the user's
-context bound to it resolves the user's secrets through it (specs/056, 059). One thing differs: it lives as long as
-the pool keeps acting for that user, and the pool is a service, not the user. So nothing tresor fetched for an acting
-session outlives the statement that fetched it, and tresor's audit names the pool.
+this spec calls it an **acting session**. For tresor it is a session: the observer gets the user's token at its open,
+exchanges it and holds a delegation grant (specs/008, platform spec 019), and a call in the user's context bound to it
+resolves the user's secrets through it (specs/056, 059). What differs: it lives as long as the pool keeps acting for
+that user, and the pool is a service, not the user. So tresor serves nothing it fetched for an acting session to
+another statement, and its audit names the pool.
 
 ## Problem
 
-- tresor caches per acl session (specs/008: the descriptor list, the material; 018: variables; 048: a mint's value by
-  `cache_ttl`) for the session's life, and the life of a user's own session is the user's connection. An acting
-  session's life is the pool's use of it: a user whose last agent call was minutes ago still has the material of the
-  user's secrets in the node's memory, served to the next call the pool makes for that user, after the service may
-  have changed the user's rights or the grant's.
+- tresor caches per acl session (`acl_views`, one `View` per session: the descriptor list - refreshed after 30 s;
+  static material - 300 s, kept until the next fetch; variables - 30 or 300 s; a mint's value - its `cache_ttl`, up to
+  a day, specs/048) for the session's life. A user's own session lives as long as the user's connection. An acting
+  session lives as long as the pool acts for the user, so a change of the user's rights or grant would be served
+  stale for minutes (a mint for up to a day) to the pool's next calls for that user.
 - tresor's audit names the session's user (`user`, `acl_session`) and never who acted for the user.
 
 ## Design
 
 ### Which sessions
 
-`AclSessionView::principal.actor` (and `SessionOpenInfo::principal.actor` at the open) not empty - a session a pool
-acts in. Read through `Reach` as today; a build of ACLC 4 refuses ACLC 5 and the other way round (ext-common spec 023),
-so tresor takes duckdb-ext-common v0.20.0 together with acl.
+`AclSessionView::principal.actor` not empty (and `SessionOpenInfo::principal.actor` at the open) - an acting session.
+Read through `Reach` as today; tresor takes duckdb-ext-common v0.20.0 together with acl (ACLC 5, TRSA 2).
 
-### Delegation
+### Delegation, and how long it lives
 
-As for any session (specs/008): at `OnSessionOpen` the actor exchanges the user's token (the IdP the token names;
-platform spec 019's rule - the node's client must be in the token's audience, so a service that exchanged the user's
-token for the nodes must ask for that audience too) and asks for a grant; the grant's `ttl` follows the session; it is
-revoked at `OnSessionClose`. specs/056 holds: the grant is used only on a connection acl marks the user's context;
-everywhere else the node's secrets.
+As for any session (specs/008): at `OnSessionOpen` the actor exchanges the user's token (platform spec 019's rule: the
+node's client must be in the token's audience - a service that exchanged its user's token for the nodes asks for that
+audience too) and asks for a grant whose `ttl` is the token's `exp`; the grant is revoked at `OnSessionClose`.
+
+An acting session's grant must not die before the session: acl spec 223 ends the record at its token's `exp` (judged
+on every use) - the pool's next call carries a fresh token and opens a new record, so a new exchange and a new grant.
+A grant that failed (an exchange refused, a 401) stays failed only until then. Cost: an exchange and a grant per user
+per token lifetime (Keycloak's default: 5 minutes), made at the user's first call in it - whether or not the call
+reads a user's secret.
+
+### Use and management
+
+specs/056 as written: `USE` is the user's only on a connection acl marks the user's context (a user call's); every
+other lookup is the node's. Management (`corp.secrets()`, a write, a drop - `MANAGE`) goes through the grant on any
+connection the session is published on - for a pool's statement acting as the user, that is the user's management.
+Whether such a function is callable at all is acl's (the user's `secrets` capability, acl spec 082).
 
 ### Nothing kept between statements
 
-An acting session's `View` (its descriptor list, materials, variables, mints) is the **statement's**: one per
-connection a statement of the session runs on with the user's context (a user call's connection - the only place its
-secrets are the user's, specs/056; several calls of one statement run on connections of their own, in parallel), made
-at that statement's first lookup, wiped when it ends - tresor's own `ClientContextState::QueryEnd` on that connection.
-Within the statement it serves as today (a glob's thousand file opens look a secret up once). So:
-- a service-side change of the user's rights or of the grant shows at the user's next statement;
-- nothing of the user's is in the node's memory between the pool's calls;
-- a mint's `cache_ttl` (specs/048) is not honoured past the statement.
+An acting session's views are the **statement's**: keyed by (the acting session, `AclSessionView::statement` - acl's
+id of the decided statement, the same on every connection its work runs on: the pool's, a user call's bind and
+execution, a scalar call per chunk, a call script; ext-common spec 023), held in the storage beside `acl_views`
+(`acting_views`) - never in `acl_views` (`ViewOf` does not insert an acting session there):
+- within the statement a view serves as today (a glob's thousand file opens look a secret up once; a per-chunk call
+  reads the list and the material once);
+- a view is never served to another statement: a lookup of the session's next statement wipes the older views and
+  starts empty;
+- the session's close wipes its views;
+- every invalidation that walks `acl_views` walks `acting_views` too (`ForgetSession`, `GrantRejected`,
+  `ResetCaches` - a logoff -, `Invalidate`, `InvalidateVariable`), and `Serves()` judges an acting view as it judges a
+  session's, so a running statement stops being served the moment its session closes, its grant is rejected or the
+  login changes;
+- per storage: a node may attach several tresor catalogs, each with its own map.
 
-The node's own view and a user's own session are unchanged.
+### Fails closed
+
+In the user's context, an acting view whose list cannot be fetched (the service unreachable, nothing listed yet)
+**throws** - it never answers "no match", which would let duckdb fall through to another storage's secret (the node's
+memory or `local_file`). The node's view and a user's own session keep today's behaviour.
 
 ### Audit
 
-`TresorAuditEvent` gains `actor` - the pool's principal, `<issuer>|<subject>` (as `principal` names a login), and
-`actor_session` - the pool session's ops id; both empty off an acting session. A layout change: **TRSA 1 → 2**, shipped
-in duckdb-ext-common v0.20.0 with spec 023 (R6: tresor's contract, changed by this spec). acl-otel renders them.
+`TresorAuditEvent` gains `actor` - the pool's principal in the form `principal` and `user` use
+(`subject:<issuer>|<sub>`) - and `actor_session` - the pool session's ops id; both empty off an acting session. A
+layout change: **TRSA 1 → 2**, shipped in duckdb-ext-common v0.20.0 with spec 023 (R6: tresor's contract, changed by
+this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_grant` events carry them too; the
+`tresor` log type gains the two columns; acl-otel (`FillTresorAttributes`) renders them once it re-pins.
 
 ## Enforcement & security
 
 - A session is an acting one only by acl's word (`principal.actor`, set by acl from the pool session it verified):
   nothing a client sends makes one.
-- Fails closed: a connection state of another contract version is refused (as today); a grant that failed refuses the
-  user's context (specs/008).
-- The cost is a service call per secret per statement for an acting session, instead of per list refresh / material
-  lifetime. A pool's statements are an agent's - few, each a request already.
+- tresor serves nothing fetched for an acting session to another statement, another session, the pool or the node.
+  What it keeps between statements is the grant (until the session ends) - tresor-server keeps what it minted under it
+  (spec 059). duckdb's external file cache (GLOBAL, on by default) holds bytes a user call read with the user's
+  credentials, revalidated per open - acl spec 207's known limit, unchanged here.
+- Fails closed: another contract version's connection state is refused (as today); a failed grant refuses the user's
+  context; an unreachable service throws in the user's context.
+- Cost: an acting session's statement pays a list and a material fetch per secret it uses (and a mint per dynamic
+  secret) - once per statement, not per chunk.
 
 ## Testing
 
-- C++ (the fake service, as specs/008 / 056 test it): an acting session's lookup in a user call calls the service
-  again in the next statement, and once within one statement; a revoked grant refuses the next statement; a mint with
-  `cache_ttl` re-mints the next statement; the node's view and a user's own session still cache.
-- The audit events of an acting session carry `actor` / `actor_session`; an own session's carry none.
-- hugr-node e2e (with acl spec 223): an MCP-like pool acting for a user reads the user's secret in a user call, and
-  after the user's grant is revoked in tresor-server the next statement is refused.
+- `acl_stub` gains an actor and a way to open and close a record with a token, and a statement id.
+- C++ (the fake service, as specs/008 / 056 test it):
+  - an acting session's lookup in a user call: once within a statement across a per-chunk call and a bind / execution
+    pair; again in the next statement; a mint with `cache_ttl` minted again the next statement;
+  - a revoked grant refuses the next statement; a close / logoff / grant rejection during a statement stops it being
+    served;
+  - MANAGE on the pool's connection goes through the grant and caches nothing past the statement;
+  - the service unreachable in the user's context - an error, never another storage's secret;
+  - a record's token expiring: the next record (a fresh token) gets a new grant;
+  - the node's view and a user's own session still cache as today.
+- Audit: `actor` / `actor_session` on lookups and on `session_grant`; none on an own session's.
+- hugr-node e2e (with acl spec 223): a pool acting for a user reads the user's secret in a user call; after the
+  user's grant is revoked in tresor-server the next statement is refused.
 
 ## Alternatives considered
 
 - **No delegation under impersonation**: the user's context would not work as the user's - the owner's requirement.
-- **No cache at all, even within a statement**: a read of many files looks the secret up per file - a service call per
-  file open.
-- **A shorter cache lifetime** (seconds): still serves a revoked right for that long, and still holds the user's
-  material between calls.
+- **A view per connection, wiped at its QueryEnd**: a user call's bind, execution, each chunk of a scalar call and
+  each call script is a query of its own - a fetch (and a mint) each time; and the existing invalidations would not
+  reach those views.
+- **A shorter cache lifetime** (seconds): still serves a revoked right for that long, across statements.
 
 ## Follow-ups
 
 - tresor-server's delegation request names the node's client and the user; naming the pool too (its audit) is a
   protocol change there.
+- A user's own session's first statement during an outage answers "no match" as today; the same fail-closed rule for
+  it is a separate change.
