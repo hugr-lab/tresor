@@ -78,3 +78,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [058](058-release-0.3.0/spec.md) | tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id | released |
 | [059](059-delegated-use-user/spec.md) | under a delegation grant `use` is the user's own - never the server's (the protocol's Delegation) | implemented |
 | [060](060-mint-sign/spec.md) | `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm; keys the service makes (protocol text) | implemented (tresor-server 0.11.0; amended: the RSA key size in the name) |
+| [061](061-acting-sessions/spec.md) | a session a pool acts in (duckdb-acl spec 223) - delegation as the user's, nothing kept between statements, the pool named in the audit (TRSA 2) | draft |
