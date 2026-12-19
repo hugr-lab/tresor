@@ -79,4 +79,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [059](059-delegated-use-user/spec.md) | under a delegation grant `use` is the user's own - never the server's (the protocol's Delegation) | implemented |
 | [060](060-mint-sign/spec.md) | `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm; keys the service makes (protocol text) | implemented (tresor-server 0.11.0; amended: the RSA key size in the name) |
 | [061](061-acting-sessions/spec.md) | a session a pool acts in (duckdb-acl spec 223) - delegation as the user's, nothing served across statements, the pool named in the audit (TRSA 2) | implemented |
-| [062](062-release-0.3.1/spec.md) | tresor 0.3.1 - a session a service's pool acts in (specs/061); the first in community since 0.2.0 | in preparation |
+| [062](062-release-0.3.1/spec.md) | tresor 0.3.1 - a session a service's pool acts in (specs/061); the first in community since 0.2.0 | released |

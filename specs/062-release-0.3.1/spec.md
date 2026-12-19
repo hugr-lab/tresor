@@ -1,6 +1,6 @@
 # Spec 062: tresor 0.3.1 - a session a service's pool acts in
 
-- **Status**: in preparation - the version PR (this one); the tag on its merged commit
+- **Status**: released (tag v0.3.1 on 6cba500, 2026-12-19); publishing to community in progress
 - **Date**: 2026-12-19
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-19). 0.3.0 never reached the community repository: its build there failed at
