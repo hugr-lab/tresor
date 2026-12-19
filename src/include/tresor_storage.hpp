@@ -10,6 +10,7 @@
 
 #include "secret_compute.hpp"
 
+#include "duckdb/common/map.hpp"
 #include "duckdb/common/mutex.hpp"
 #include "duckdb/common/unordered_set.hpp"
 #include "duckdb/common/types/value.hpp"
@@ -64,7 +65,8 @@ public:
 	//! or nobody, with the reason. Under a session, a USE (a lookup, a variable, a computed parameter) goes
 	//! through the grant only where acl marks the connection the user's context and this catalog acts for
 	//! sessions - anywhere else it is the node's (Caller::as_node); a MANAGE always goes through the grant.
-	//! A call through the grant waits here for a pending one, up to SESSION_GRANT_WAIT.
+	//! A call through the grant waits here for a pending one, up to SESSION_GRANT_WAIT. A session a service's pool
+	//! acts in (specs/061) is marked acting, with acl's statement id: what it fetches is that statement's alone.
 	Caller CallerFor(optional_ptr<ClientContext> context, CallerPurpose purpose);
 	//! The service refused a caller's grant (401): the acl session gets nothing more.
 	void GrantRejected(const Caller &caller);
@@ -89,7 +91,7 @@ public:
 	//! After a write: every view's list is stale, the name's material gone (and a refresh already under
 	//! way cannot store the list it fetched before the write).
 	void Invalidate(const string &name);
-	//! An acl session is over: its list and material go.
+	//! An acl session is over: its list and material go (an acting session's statement views too).
 	void ForgetSession(const string &acl_session);
 
 	//! A variable's value for `caller` (specs/018): from the caller's cache, else GET /v1/variables/{name}.
@@ -143,7 +145,8 @@ private:
 		uint64_t order = 0;
 		unique_ptr<secret_compute::ComputedValue> value; // wiped when it goes
 	};
-	//! What one caller sees: the node, or one acl session (never shared between them).
+	//! What one caller sees: the node, one acl session, or one statement of a session a pool acts in (specs/061) -
+	//! never shared between them.
 	struct View {
 		mutex fetch_lock; // one list refresh at a time; others go on with the list they have
 		vector<Descriptor> descriptors;
@@ -156,11 +159,16 @@ private:
 		uint64_t mint_order = 0;
 	};
 
-	//! The view of a caller (created for a new acl session); null when the caller cannot be served.
+	//! The view of a caller (created for a new acl session, or a new statement of an acting one); null when the caller
+	//! cannot be served.
 	shared_ptr<View> ViewOf(const Caller &caller);
 	//! The descriptors to decide with. The list is refreshed when stale; a failed refresh keeps the last
-	//! list authoritative and backs off.
+	//! list authoritative and backs off. For a caller that fails closed (specs/061), no list - no view, the
+	//! service unreachable before anything was listed, the grant refused - throws instead of answering nothing.
 	vector<Descriptor> Snapshot(const Caller &caller, shared_ptr<View> &view_out);
+	//! Snapshot's answer when a caller that fails closed has no list: the reason, thrown (`cause`: the failure's own
+	//! words, when there is one).
+	[[noreturn]] void NoList(const Caller &caller, const string &cause = string());
 	//! A material fetch's `failed_status` when the call was not let in: the login is over, or the catalog detached.
 	static constexpr int NOT_LET_IN = -1;
 	//! The material of a listed secret, from the view's cache or the service; null when the service no
@@ -187,11 +195,14 @@ private:
 	shared_ptr<TresorActor> actor;
 	shared_ptr<View> node;
 	unordered_map<string, shared_ptr<View>> acl_views;
+	//! specs/061: a session a service's pool acts in never has a view of its own - one per statement (acl's id),
+	//! by session; a session's next statement drops the older ones, its close all of them
+	unordered_map<string, map<int64_t, shared_ptr<View>>> acting_views;
 	uint64_t generation = 0; // bumped by every write: a refresh started before it does not land
 	uint64_t epoch = 0;      // bumped by ResetCaches: what was fetched before is not even answered (specs/025)
 
-	//! Is `view` still the caller's here (not orphaned by ResetCaches, a grant's rejection, a DETACH)? With the
-	//! lock held.
+	//! Is `view` still the caller's here (not orphaned by ResetCaches, a grant's rejection, a DETACH, an acting
+	//! session's next statement or close)? With the lock held.
 	bool Serves(const Caller &caller, const View &view) const;
 };
 

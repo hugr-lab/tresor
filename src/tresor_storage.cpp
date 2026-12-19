@@ -594,6 +594,7 @@ void TresorSecretStorage::Activate(shared_ptr<TresorSession> session_p, vector<D
 	node->listed_at = NowSeconds();
 	node->listed = true;
 	acl_views.clear();
+	acting_views.clear();
 }
 
 void TresorSecretStorage::SetActor(const TresorSession &which, shared_ptr<TresorActor> actor_p) {
@@ -603,6 +604,7 @@ void TresorSecretStorage::SetActor(const TresorSession &which, shared_ptr<Tresor
 	}
 	actor = std::move(actor_p);
 	acl_views.clear(); // a session's statements were refused until now; nothing of that is kept
+	acting_views.clear();
 }
 
 void TresorSecretStorage::Deactivate(const TresorSession &which) {
@@ -614,6 +616,7 @@ void TresorSecretStorage::Deactivate(const TresorSession &which) {
 	actor.reset();
 	node.reset();
 	acl_views.clear();
+	acting_views.clear();
 }
 
 bool TresorSecretStorage::IncludeInLookups() {
@@ -661,8 +664,16 @@ Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context, Calle
 		return caller; // not under an acl session: the node itself
 	}
 	caller.acl_session = view.session_id.empty() ? "?" : view.session_id;
-	caller.user = view.principal.issuer.empty() ? view.principal.subject
-	                                            : "subject:" + view.principal.issuer + "|" + view.principal.subject;
+	caller.user = PrincipalName(view.principal.issuer, view.principal.subject);
+	// a session a service's pool acts in (specs/061; acl's word, from the pool session it verified): the pool is named
+	// in the audit, and what the grant fetches is kept for this statement only
+	auto &acting_for = view.principal.actor;
+	if (!acting_for.Empty()) {
+		caller.acting = true;
+		caller.actor = PrincipalName(acting_for.issuer, acting_for.subject);
+		caller.actor_session = acting_for.session;
+		caller.statement = view.statement;
+	}
 	// the user's secrets only where both hold (specs/056): acl marks the connection the user's context (a call
 	// acl made for the user's own secrets, acl spec 207) and this catalog acts for sessions. Every other use - a
 	// door's connection, DuckLake's files, a catalog that does not act - is the node's, as for any client; the
@@ -671,10 +682,19 @@ Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context, Calle
 		caller.as_node = true;
 		return caller;
 	}
+	// the user's context of an acting session: a lookup this storage cannot answer is an error, never "no match" -
+	// duckdb would go on to another storage's secret (the node's memory, local_file) for the user's statement
+	caller.fail_closed = caller.acting && purpose == CallerPurpose::USE;
 	if (!acting) {
 		caller.refused = storage_name +
 		                 " does not act for duckdb-acl sessions (ATTACH it with ACT_FOR_SESSIONS, or CALL " +
 		                 storage_name + ".act_for_sessions())";
+		return caller;
+	}
+	if (caller.acting && caller.statement <= 0) {
+		// an acting session's views are its statement's: without acl's statement id nothing could be kept apart
+		caller.refused = "duckdb-acl published no statement id for this acting session's work (a pool's statement "
+		                 "as its user) - nothing is served without one";
 		return caller;
 	}
 	caller.grant = acting->GrantFor(view.session_id, context, why);
@@ -701,6 +721,7 @@ void TresorSecretStorage::GrantRejected(const Caller &caller) {
 		lock_guard<mutex> guard(lock);
 		acting = actor;
 		acl_views.erase(caller.acl_session);
+		acting_views.erase(caller.acl_session);
 	}
 	if (acting && !caller.IsNode()) {
 		acting->Rejected(caller.acl_session);
@@ -710,6 +731,7 @@ void TresorSecretStorage::GrantRejected(const Caller &caller) {
 void TresorSecretStorage::ForgetSession(const string &acl_session) {
 	lock_guard<mutex> guard(lock);
 	acl_views.erase(acl_session);
+	acting_views.erase(acl_session);
 	refusals_told.erase(acl_session);
 }
 
@@ -729,9 +751,20 @@ shared_ptr<TresorSecretStorage::View> TresorSecretStorage::ViewOf(const Caller &
 	if (caller.IsNode()) {
 		return node;
 	}
-	auto existing = acl_views.find(caller.acl_session);
-	if (existing != acl_views.end()) {
-		return existing->second;
+	if (caller.PerStatement()) {
+		// a session a pool acts in (specs/061): the statement's view, never the session's
+		auto views = acting_views.find(caller.acl_session);
+		if (views != acting_views.end()) {
+			auto existing = views->second.find(caller.statement);
+			if (existing != views->second.end()) {
+				return existing->second;
+			}
+		}
+	} else {
+		auto existing = acl_views.find(caller.acl_session);
+		if (existing != acl_views.end()) {
+			return existing->second;
+		}
 	}
 	// a session the actor no longer serves (closed while this statement ran) gets no new view: its close
 	// already dropped the old one, and a new one would keep its user's material until DETACH. Checked under
@@ -740,8 +773,32 @@ shared_ptr<TresorSecretStorage::View> TresorSecretStorage::ViewOf(const Caller &
 		return nullptr;
 	}
 	auto view = make_shared_ptr<View>();
-	acl_views[caller.acl_session] = view;
+	if (caller.PerStatement()) {
+		// the session's next statement: what its earlier statements fetched goes now - never served to this one
+		auto &views = acting_views[caller.acl_session];
+		views.erase(views.begin(), views.lower_bound(caller.statement));
+		views[caller.statement] = view;
+	} else {
+		acl_views[caller.acl_session] = view;
+	}
 	return view;
+}
+
+void TresorSecretStorage::NoList(const Caller &caller, const string &cause) {
+	if (!caller.session) {
+		throw InvalidInputException("tresor: %s is detached", storage_name);
+	}
+	if (!caller.refused.empty()) {
+		throw PermissionException("tresor: %s: %s", storage_name, caller.refused);
+	}
+	if (cause.empty()) {
+		throw PermissionException("tresor: %s cannot serve this statement of an acting acl session (the session is "
+		                          "over, or the catalog's login changed) - nothing is looked up elsewhere for it",
+		                          storage_name);
+	}
+	throw IOException("tresor: %s could not list the secrets for this statement of an acting acl session - nothing is "
+	                  "looked up elsewhere for it: %s",
+	                  storage_name, cause);
 }
 
 vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_ptr<View> &view_out) {
@@ -750,6 +807,9 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 	for (int round = 0; round < 2; round++) {
 		view_out = ViewOf(caller);
 		if (!view_out) {
+			if (caller.fail_closed) {
+				NoList(caller);
+			}
 			return vector<Descriptor>();
 		}
 		auto &view = *view_out;
@@ -768,10 +828,18 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 			first = !view.listed;
 			if (logged_off && !in_progress && now - view.failed_at < RETRY_AFTER_SECONDS) {
 				view_out = nullptr;
+				if (caller.fail_closed) {
+					NoList(caller, "the catalog's login is logged off");
+				}
 				return vector<Descriptor>();
 			}
 			if (!logged_off &&
 			    (now - view.failed_at < RETRY_AFTER_SECONDS || (!first && now - view.listed_at < LIST_TTL_SECONDS))) {
+				if (caller.fail_closed && !view.listed) {
+					// backing off after a failed list, with nothing listed: no answer is "no match" here (specs/061)
+					view_out = nullptr;
+					NoList(caller, "the service failed to list them a moment ago");
+				}
 				return view.descriptors;
 			}
 		}
@@ -785,6 +853,9 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 			lock_guard<mutex> guard(lock);
 			if (logged_off || !Serves(caller, view)) {
 				view_out = nullptr;
+				if (caller.fail_closed) {
+					NoList(caller, logged_off ? "the catalog's login is logged off" : string());
+				}
 				return vector<Descriptor>();
 			}
 			return view.descriptors;
@@ -824,24 +895,45 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 				view.failed_at = NowSeconds();
 				return view.descriptors;
 			}
+			if (caller.fail_closed) {
+				throw; // the grant was refused (marked by the call): the user's context is refused
+			}
 			return vector<Descriptor>(); // the grant was refused (marked by the call): this session gets nothing
-		} catch (std::exception &) {
-			lock_guard<mutex> guard(lock);
-			if (epoch != started_epoch || !Serves(caller, view)) {
-				view_out = nullptr; // emptied meanwhile: the list in hand is the previous login's
-				return vector<Descriptor>();
+		} catch (std::exception &ex) {
+			string cause = caller.fail_closed ? ErrorData(ex).RawMessage() : string();
+			bool none = false;
+			{
+				lock_guard<mutex> guard(lock);
+				if (epoch != started_epoch || !Serves(caller, view)) {
+					view_out = nullptr; // emptied meanwhile: the list in hand is the previous login's
+					none = true;
+				} else {
+					view.failed_at = NowSeconds();
+					if (caller.session->LoggedOff()) {
+						view_out = nullptr; // logged off, and no new login: nothing
+						none = true;
+					} else if (caller.fail_closed && !view.listed) {
+						// the statement's view has nothing listed: "no match" would send duckdb elsewhere (specs/061)
+						view_out = nullptr;
+						none = true;
+					} else {
+						// the service is unreachable: the last list stays authoritative for matching (a secret it
+						// covers fails at its material fetch - closed; a path it does not cover is not this
+						// storage's business)
+						return view.descriptors;
+					}
+				}
 			}
-			view.failed_at = NowSeconds();
-			if (caller.session->LoggedOff()) {
-				view_out = nullptr; // logged off, and no new login: nothing
-				return vector<Descriptor>();
+			if (none && caller.fail_closed) {
+				NoList(caller, cause);
 			}
-			// the service is unreachable: the last list stays authoritative for matching (a secret it covers
-			// fails at its material fetch - closed; a path it does not cover is not this storage's business)
-			return view.descriptors;
+			return vector<Descriptor>();
 		}
 	}
 	view_out = nullptr; // emptied twice while fetching: nothing this time
+	if (caller.fail_closed) {
+		NoList(caller);
+	}
 	return vector<Descriptor>();
 }
 
@@ -910,8 +1002,8 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		response = caller.Call("GET", "/v1/secrets/" + Encode(d.name));
 	} catch (PermissionException &ex) {
 		audited.Failed(ex);
-		if (caller.IsNode()) {
-			throw;
+		if (caller.IsNode() || caller.fail_closed) {
+			throw; // the node's own, or the user's context of an acting session (specs/061): refused, not "no match"
 		}
 		return nullptr; // the service refused the session's grant (marked by the call): a lookup finds nothing
 	} catch (std::exception &ex) {
@@ -1053,9 +1145,7 @@ SecretMatch TresorSecretStorage::LookupSecret(const string &path, const string &
 	// under an acl session: the user's secrets in acl's user context of a catalog acting for sessions, or none;
 	// anywhere else the node's (specs/008, 056)
 	auto caller = CallerOf(transaction, CallerPurpose::USE);
-	shared_ptr<View> view;
-	auto list = Snapshot(caller, view);
-	if (!view) {
+	auto refusal = [&]() {
 		if (caller.session && !caller.refused.empty() && FirstRefusal(caller.acl_session)) {
 			// a statement under an acl session this node cannot act for: the refusal is worth a line - once per
 			// session, as duckdb asks every storage for every file whether or not the lookup concerns this one
@@ -1063,6 +1153,17 @@ SecretMatch TresorSecretStorage::LookupSecret(const string &path, const string &
 			    .Secret(string(), type)
 			    .Denied("no_grant", OwnWords(caller.refused));
 		}
+	};
+	shared_ptr<View> view;
+	vector<Descriptor> list;
+	try {
+		list = Snapshot(caller, view); // throws in the user's context of an acting session (specs/061)
+	} catch (std::exception &) {
+		refusal();
+		throw;
+	}
+	if (!view) {
+		refusal();
 		return SecretMatch();
 	}
 	// score the usable descriptors by duckdb's own rule, on placeholders without material
@@ -1112,8 +1213,18 @@ unique_ptr<SecretEntry> TresorSecretStorage::GetSecretByName(const string &name,
 vector<SecretEntry> TresorSecretStorage::AllSecrets(optional_ptr<CatalogTransaction> transaction) {
 	auto caller = CallerOf(transaction, CallerPurpose::USE);
 	shared_ptr<View> view;
-	auto list = Snapshot(caller, view); // never throws: duckdb_secrets() must work while a service is down
+	vector<Descriptor> list;
 	vector<SecretEntry> out;
+	try {
+		// never throws: duckdb_secrets() must work while a service is down - an acting session's statement that
+		// cannot list lists nothing here (a listing sends duckdb nowhere else)
+		list = Snapshot(caller, view);
+	} catch (std::exception &) {
+		if (!caller.fail_closed) {
+			throw;
+		}
+		return out;
+	}
 	if (!view) {
 		return out;
 	}
@@ -1140,6 +1251,9 @@ bool TresorSecretStorage::VariableOf(const Caller &caller, const string &name, s
 	}
 	auto view = ViewOf(caller);
 	if (!view) {
+		if (caller.PerStatement() && Current() == caller.session) {
+			NoList(caller); // an acting session that ended while its statement ran (specs/061)
+		}
 		throw InvalidInputException("tresor: %s is detached", storage_name);
 	}
 	auto now = NowSeconds();
@@ -1216,6 +1330,7 @@ void TresorSecretStorage::ResetCaches(const TresorSession &which) {
 	}
 	node = make_shared_ptr<View>();
 	acl_views.clear();
+	acting_views.clear();
 	refusals_told.clear();
 	generation++;
 	epoch++;
@@ -1228,6 +1343,14 @@ bool TresorSecretStorage::Serves(const Caller &caller, const View &view) const {
 	if (caller.IsNode()) {
 		return node.get() == &view;
 	}
+	if (caller.PerStatement()) {
+		auto views = acting_views.find(caller.acl_session);
+		if (views == acting_views.end()) {
+			return false;
+		}
+		auto found = views->second.find(caller.statement);
+		return found != views->second.end() && found->second.get() == &view;
+	}
 	auto found = acl_views.find(caller.acl_session);
 	return found != acl_views.end() && found->second.get() == &view;
 }
@@ -1239,6 +1362,11 @@ void TresorSecretStorage::InvalidateVariable(const string &name) {
 	}
 	for (auto &view : acl_views) {
 		view.second->variables.erase(name);
+	}
+	for (auto &views : acting_views) {
+		for (auto &view : views.second) {
+			view.second->variables.erase(name);
+		}
 	}
 }
 
@@ -1258,6 +1386,11 @@ void TresorSecretStorage::Invalidate(const string &name) {
 	}
 	for (auto &view : acl_views) {
 		stale(*view.second);
+	}
+	for (auto &views : acting_views) {
+		for (auto &view : views.second) {
+			stale(*view.second);
+		}
 	}
 }
 

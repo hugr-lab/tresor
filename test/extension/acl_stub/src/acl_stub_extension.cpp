@@ -25,8 +25,17 @@
 //   SET acl_stub_publish_trace = false;                        -- the markers on the session's view alone
 //   SET acl_stub_user_context = true;                          -- the session's statements are in the user's
 //                                                              -- context (ACLC 4, acl spec 207: a call's connection)
+//   SET acl_stub_actor = 'svc-pool'; SET acl_stub_actor_issuer = 'https://idp.example';
+//   SET acl_stub_actor_session = 'p1';                         -- a service's pool acts for the user (ACLC 5,
+//                                                              -- tresor specs/061): a session opened next is acl's
+//                                                              -- record of a pool's user - its open notice and its
+//                                                              -- statements' view name the pool until it closes
+//                                                              -- (acting when acl_stub_actor_session is set)
+//   SET acl_stub_statement = 7;                                -- acl's id of the decided statement (ACLC 5): the
+//                                                              -- same on every query of one statement's work
 //   SELECT acl_stub_audit_listen();                            -- a sink on tresor's audit contract (specs/011)
 //   SELECT acl_stub_audit_last('lookup');                      -- the last such event, as acl-otel sees it
+//   SELECT acl_stub_audit_last('lookup', true);                -- ...and its actor, actor_session (TRSA 2)
 //
 // A session and a trace are published at each statement's QueryBegin and withdrawn at its QueryEnd, as acl does.
 
@@ -45,6 +54,19 @@ string Setting(ClientContext &context, const char *name) {
 		return value.ToString();
 	}
 	return string();
+}
+
+//! The pool acting for the principal, as acl_stub_actor* say now (empty: none).
+acl::Actor ActorOf(ClientContext &context) {
+	acl::Actor actor;
+	actor.session = Setting(context, "acl_stub_actor_session");
+	if (!actor.session.empty()) {
+		actor.subject = Setting(context, "acl_stub_actor");
+		actor.issuer = Setting(context, "acl_stub_actor_issuer");
+		actor.client = "pool-client";
+		actor.roles = {"role:pool"};
+	}
+	return actor;
 }
 
 //! What acl-otel would do with tresor's events, reduced to remembering them.
@@ -96,6 +118,40 @@ public:
 	shared_ptr<RecordingSink> sink;
 };
 
+//! The sessions opened as acl's records of a pool's users (ACLC 5): their actor, published on their statements - after
+//! the close too (a statement in flight still names it; acl never reuses an id).
+class RecordsEntry : public ObjectCacheEntry {
+public:
+	static string ObjectType() {
+		return "acl_stub_acting_records";
+	}
+	string GetObjectType() override {
+		return ObjectType();
+	}
+	optional_idx GetEstimatedCacheMemory() const override {
+		return optional_idx();
+	}
+	std::mutex lock;
+	std::map<string, acl::Actor> actors;
+};
+
+shared_ptr<RecordsEntry> RecordsOf(DatabaseInstance &db) {
+	return db.GetObjectCache().GetOrCreate<RecordsEntry>(RecordsEntry::ObjectType());
+}
+
+//! The actor of a session's statements: its record's, else what the settings say now.
+acl::Actor ActorOfSession(ClientContext &context, const string &session_id) {
+	auto records = RecordsOf(DatabaseInstance::GetDatabase(context));
+	{
+		std::lock_guard<std::mutex> guard(records->lock);
+		auto found = records->actors.find(session_id);
+		if (found != records->actors.end()) {
+			return found->second;
+		}
+	}
+	return ActorOf(context);
+}
+
 shared_ptr<RecorderEntry> RecorderOf(ExpressionState &state) {
 	return DatabaseInstance::GetDatabase(state.GetContext())
 	    .GetObjectCache()
@@ -123,6 +179,11 @@ public:
 			view.traceparent = traceparent;
 			view.correlation_id = correlation;
 			view.principal.subject = Setting(context, "acl_stub_user");
+			view.principal.actor = ActorOfSession(context, view.session_id);
+			Value statement;
+			if (context.TryGetCurrentSetting(Identifier("acl_stub_statement"), statement) && !statement.IsNull()) {
+				view.statement = statement.GetValue<int64_t>();
+			}
 			Value user_context;
 			view.user_context = context.TryGetCurrentSetting(Identifier("acl_stub_user_context"), user_context) &&
 			                    !user_context.IsNull() && BooleanValue::Get(user_context);
@@ -172,6 +233,12 @@ void OpenFun(DataChunk &args, ExpressionState &state, Vector &result) {
 		info.token_issuer = args.data[2].GetValue(row).ToString();
 		info.door = "stub";
 		info.principal.subject = Setting(state.GetContext(), "acl_stub_user");
+		info.principal.actor = ActorOf(state.GetContext());
+		if (!info.principal.actor.Empty()) {
+			auto records = RecordsOf(DatabaseInstance::GetDatabase(state.GetContext()));
+			std::lock_guard<std::mutex> guard(records->lock);
+			records->actors[info.session_id] = info.principal.actor;
+		}
 		info.opened_at = NowSeconds();
 		auto expires_in = args.data[3].GetValue(row).GetValue<int64_t>(); // 0: no expiry
 		info.expires_at = expires_in == 0 ? 0 : info.opened_at + expires_in;
@@ -239,9 +306,10 @@ void ListenFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	}
 }
 
-//! acl_stub_audit_last(kind): the newest event of `kind` not answered yet, as one line of its fields; NULL when
-//! none arrives within three seconds.
+//! acl_stub_audit_last(kind[, with_actor]): the newest event of `kind` not answered yet, as one line of its fields
+//! (with_actor: then its actor and actor_session); NULL when none arrives within three seconds.
 void LastFun(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto with_actor = args.ColumnCount() > 1;
 	for (idx_t row = 0; row < args.size(); row++) {
 		tresor::TresorAuditEvent event;
 		auto recorder = RecorderOf(state)->sink;
@@ -252,6 +320,9 @@ void LastFun(DataChunk &args, ExpressionState &state, Vector &result) {
 		auto line = event.outcome + "|" + event.reason_code + "|" + event.service + "|" + event.acl_session + "|" +
 		            event.user + "|" + event.correlation_id + "|" + event.traceparent + "|" + event.secret + "|" +
 		            event.detail + "|" + (event.duration_us >= 0 ? "timed" : "untimed");
+		if (with_actor && args.data[1].GetValue(row) == Value::BOOLEAN(true)) {
+			line += "|" + event.actor + "|" + event.actor_session;
+		}
 		result.SetValue(row, Value(line));
 	}
 }
@@ -277,6 +348,14 @@ void AclStubExtension::Load(ExtensionLoader &loader) {
 	}
 	config.AddExtensionOption(Identifier("acl_stub_user"), "acl_stub: the user of acl_stub_session",
 	                          LogicalType::VARCHAR, Value(""));
+	// a service's pool acting for the user (ACLC 5): acting when acl_stub_actor_session is set
+	for (auto *name : {"acl_stub_actor", "acl_stub_actor_issuer", "acl_stub_actor_session"}) {
+		config.AddExtensionOption(Identifier(name), "acl_stub: the pool acting for the user (ACLC 5)",
+		                          LogicalType::VARCHAR, Value(""));
+	}
+	config.AddExtensionOption(Identifier("acl_stub_statement"),
+	                          "acl_stub: acl's id of the decided statement the next queries are part of (ACLC 5)",
+	                          LogicalType::BIGINT, Value::BIGINT(0));
 	config.AddExtensionOption(Identifier("acl_stub_user_context"),
 	                          "acl_stub: the session's statements run in the user's context (ACLC 4)",
 	                          LogicalType::BOOLEAN, Value::BOOLEAN(false));
@@ -287,9 +366,17 @@ void AclStubExtension::Load(ExtensionLoader &loader) {
 	ScalarFunction listen(Identifier("acl_stub_audit_listen"), {}, LogicalType::BOOLEAN, ListenFun);
 	listen.SetStability(FunctionStability::VOLATILE);
 	loader.RegisterFunction(listen);
-	ScalarFunction last(Identifier("acl_stub_audit_last"), {text}, text, LastFun);
-	last.SetStability(FunctionStability::VOLATILE);
-	loader.RegisterFunction(last);
+	ScalarFunctionSet last_set(Identifier("acl_stub_audit_last"));
+	for (auto with_actor : {false, true}) {
+		vector<LogicalType> arguments {text};
+		if (with_actor) {
+			arguments.push_back(LogicalType::BOOLEAN);
+		}
+		ScalarFunction last(arguments, text, LastFun);
+		last.SetStability(FunctionStability::VOLATILE);
+		last_set.AddFunction(last);
+	}
+	loader.RegisterFunction(last_set);
 	ScalarFunction open(Identifier("acl_stub_open"), {text, text, text, LogicalType::BIGINT}, LogicalType::BIGINT,
 	                    OpenFun);
 	open.SetStability(FunctionStability::VOLATILE);

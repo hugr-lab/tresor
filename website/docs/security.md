@@ -52,6 +52,12 @@ On a duckdb-acl node, tresor decides per statement, by what acl publishes on its
   names the user.
 - A lookup made without a connection (a background refresh), or on an internal connection some extension opens, runs
   as the node.
+- **A session a service's pool acts in** (duckdb-acl spec 223; a session is one only by acl's word, never a
+  client's) is decided the same way, and **keeps nothing between statements** (specs/061). The list, the material
+  and the computed values it fetches through the grant serve the statement that asked and no other. In the user's
+  context it **fails closed**: a lookup tresor cannot answer is an error, never "no match". "No match" would let
+  DuckDB take the node's own secret for the user's statement. That covers an unreachable service, a refused grant
+  and an ended session.
 
 The node's secrets are kept from users by **acl's function gate, not by the credentials**. A user
 who could name the node's paths directly (`read_parquet`, `COPY`, `ATTACH`, a replacement scan, any

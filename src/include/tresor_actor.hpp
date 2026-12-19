@@ -55,6 +55,17 @@ ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const stri
 //! variable, a computed parameter); MANAGE writes, grants, or answers about the caller (whoami, secrets()).
 enum class CallerPurpose { USE, MANAGE };
 
+//! Whom an acl session is, for the audit: its user (`subject:<issuer>|<sub>`), and on a session a service's pool acts
+//! in (specs/061, duckdb-ext-common spec 023) the pool's principal in the same form and the pool session's ops id.
+struct SessionWho {
+	string user;
+	string actor;         // empty off an acting session
+	string actor_session; // the pool session's ops id - never its handle
+};
+
+//! A principal in the audit's form: `subject:<issuer>|<sub>`, the bare subject without an issuer.
+string PrincipalName(const string &issuer, const string &subject);
+
 //! Whom a service call made for a statement goes as: the node, or an acl session through its grant,
 //! or nobody (refused, with the reason). Resolved per statement (TresorSecretStorage::CallerFor).
 struct Caller {
@@ -63,6 +74,11 @@ struct Caller {
 	string grant;                      // the Delegation header's value, for an acl session
 	string refused;                    // non-empty: this statement may not reach the service
 	string user;                       // the acl session's user (`subject:<issuer>|<sub>`), for the audit
+	//! specs/061: a session a service's pool acts in (acl's `principal.actor`) - the pool, for the audit
+	string actor;
+	string actor_session;
+	//! acl's id of the decided statement (ACLC 5): an acting session's views are the statement's, never another's
+	int64_t statement = 0;
 	string correlation_id;             // the statement's, as acl publishes it
 	string traceparent;                // the statement's W3C trace context (well-formed, or empty)
 	std::function<void()> rejected;    // the service refused the grant (401): the session gets nothing more
@@ -70,9 +86,18 @@ struct Caller {
 	//! An acl session's statement that uses the node's secrets (specs/056): outside acl's user context, or in a
 	//! catalog that does not act for sessions. It goes as the node; acl_session and user stay, for the audit.
 	bool as_node = false;
+	//! specs/061: the statement runs in a session a service's pool acts in (acl's `principal.actor` is set)
+	bool acting = false;
+	//! specs/061: the user's context of an acting session - a lookup that cannot be answered throws, never "no match"
+	//! (which would let duckdb fall through to another storage's secret)
+	bool fail_closed = false;
 
 	bool IsNode() const {
 		return acl_session.empty() || as_node;
+	}
+	//! Through the grant, in a session a pool acts in: what is fetched is kept for this statement only (specs/061)
+	bool PerStatement() const {
+		return acting && !IsNode();
 	}
 	bool Usable() const {
 		return session && refused.empty();
@@ -113,7 +138,7 @@ public:
 	void OnSessionGone(std::function<void(const string &)> callback);
 
 	// acl's observer calls, through a small adapter (tresor_actor.cpp)
-	void Opened(const string &acl_session, const string &user, const string &token_issuer, int64_t expires_at,
+	void Opened(const string &acl_session, const SessionWho &who, const string &token_issuer, int64_t expires_at,
 	            const string &token);
 	void Closed(const string &acl_session);
 
@@ -126,12 +151,12 @@ private:
 		string grant;
 		int64_t grant_expires_at = 0;
 		string why;
-		string user; // the session's user (`subject:<issuer>|<sub>`), for the audit
+		SessionWho who; // the session's user, and the pool acting in it (specs/061), for the audit
 	};
 	struct Job {
 		bool revoke = false;
 		string acl_session;
-		string user;
+		SessionWho who;
 		string token; // exchange: the session's token (wiped when done); revoke: the grant
 		string issuer;
 		int64_t expires_at = 0;
@@ -144,7 +169,7 @@ private:
 	void Fail(const string &acl_session, const string &why, const string &code = "other",
 	          const string &detail = "failed");
 	//! A session_grant event (specs/011): what happened to an acl session's grant. Never the grant itself.
-	void Tell(const string &acl_session, const string &user, const string &detail, const string &outcome,
+	void Tell(const string &acl_session, const SessionWho &who, const string &detail, const string &outcome,
 	          const string &code, const string &reason, optional_ptr<ClientContext> context = nullptr,
 	          int64_t duration_us = -1);
 	bool RevokeAllowed(); // while stopping: within Stop's deadline, and no revocation has failed yet

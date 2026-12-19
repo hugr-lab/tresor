@@ -197,6 +197,7 @@ With `tresor_audit_level` other than `off` and DuckDB's logging on for the `tres
 | `login` | the login's flow |
 | `principal`, `user` | who the call was for: the login's subject, and on a duckdb-acl node the session's user |
 | `acl_session`, `correlation_id`, `traceparent` | on a duckdb-acl node: the session, and the statement's correlation id and trace context |
+| `actor`, `actor_session` | on a session a service's pool acts in ([Concepts](./concepts.md#a-services-pool-acting-for-its-users)): the pool's principal (`subject:<issuer>\|<sub>`) and the pool session's id; NULL otherwise |
 | `secret`, `secret_type` | the secret's name and type, never its material |
 | `cached` | always false in a row: a lookup served from tresor's memory is counted, not logged |
 | `dynamic` | the secret is generated per caller |

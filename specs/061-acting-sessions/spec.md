@@ -1,6 +1,6 @@
 # Spec 061: a session a pool acts in - delegation as the user's, nothing kept between statements
 
-- **Status**: draft
+- **Status**: implemented (accepted 2026-12-19)
 - **Date**: 2026-12-19
 - **Author**: hugr lab
 - **Asked by**: duckdb-acl spec 223 (a service's pool runs a statement as its user) and duckdb-ext-common spec 023
@@ -114,6 +114,35 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
 - Audit: `actor` / `actor_session` on lookups and on `session_grant`; none on an own session's.
 - hugr-node e2e (with acl spec 223): a pool acting for a user reads the user's secret in a user call; after the
   user's grant is revoked in tresor-server the next statement is refused.
+
+## As built
+
+- `Caller` carries `acting`, `actor` / `actor_session` and `statement` (from `AclSessionView::principal.actor` and
+  `::statement`), and `fail_closed` - an acting session's USE through the grant, i.e. the user's context. The
+  storage keeps `acting_views` (session -> statement -> `View`); `ViewOf`, `Serves()` and every invalidation take an
+  acting caller there (`Caller::PerStatement()`), never to `acl_views`. Creating a statement's view drops the
+  session's views of lower ids; a lower id arriving late (a statement still running beside a newer one) gets a view
+  of its own, dropped by the next newer one.
+- An acting session's work published with no statement id (0) is refused through the grant: nothing could be kept
+  apart for it.
+- Fail closed (`NoList`): no view (no grant, a refused or failed one, the record ended, the login changed), the list
+  failing with nothing listed - also during the 5-second backoff after a failed list -, a refused grant on the list or
+  on the material, the login logged off. `duckdb_secrets()` (`AllSecrets`) lists nothing of the service's instead of
+  throwing: a listing sends duckdb to no other secret. A refusal is audited once per session, as before.
+- A lookup of an acting session outside the user's context is the node's (specs/056) and its event names the pool
+  too. The actor's `Entry` and jobs keep a `SessionWho` (user, actor, actor_session), so every `session_grant` event
+  carries them.
+- Tests: `test/sql/attach/acting.test` with `acl_stub`'s actor (`acl_stub_actor*`: a session opened then is a
+  record, its statements publish the pool), `acl_stub_statement` and `acl_stub_audit_last(kind, true)`; the fake
+  counts the acting realms' lists and fetches (`delegated_lists`, `delegated_fetches`, `node_fetches`), and serves
+  `/_acting_down`, `/_acting_up` and `/_revoke_grants?user=`. Checked to fail without the fix: views per statement
+  off - the next statement is served the first one's list and material, a revoked grant's next statement still
+  answered, a mint reused across statements; fail closed off - a revoked grant's next statement and an outage both
+  answer the node's `memory` secret.
+- Not covered by a test: a logoff during a statement (a node acting for sessions logs in as a service, which
+  `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with `acl_views`. The hugr-node e2e waits for duckdb-acl
+  spec 223, and so does `scripts/ci/acl_checkout.sh`: its `ACL_COMMIT` stamps ACLC 4, and the real-acl run refuses
+  the stamps until it moves to an acl with ACLC 5.
 
 ## Alternatives considered
 

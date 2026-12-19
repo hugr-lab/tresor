@@ -158,7 +158,7 @@ actor_not_allowed
 query I
 SELECT acl_stub_stamp(99);
 ----
-4
+5
 
 statement error
 SELECT * FROM corp.whoami();
@@ -171,7 +171,7 @@ SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3') WHERE storage =
 0
 
 query I
-SELECT acl_stub_stamp(4);
+SELECT acl_stub_stamp(5);
 ----
 99
 
