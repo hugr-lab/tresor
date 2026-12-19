@@ -44,6 +44,12 @@ jobs:
         run: |
           git submodule update --init --depth 1 duckdb
           scripts/ci/check_extension_pins.sh
+      # MSVC mangles with the first class-key it sees: `class X;` for a `struct X` links on Linux and macOS
+      # and fails on Windows only, which no PR builds (duckdb-acl #399); definitions from both submodules
+      - name: Forward declarations repeat their definitions' class-key
+        run: |
+          git submodule update --init --depth 1 duckdb duckdb-ext-common
+          python3 scripts/ci/check_forward_decls.py
       - name: gofmt (the reference server)
         run: |
           out="$(gofmt -l server)"
