@@ -170,12 +170,37 @@ The test realm in `server/testdata/keycloak` has all three. For Entra, see
 the issuer the node logs in with: v1 tokens (`https://sts.windows.net/<tenant>/`) against a v2
 issuer are refused as "from another issuer".
 
+### A service's pool acting for its users
+
+A service connected to the node - an MCP server, a GraphQL interface - may keep a pool of connections and run its
+users' statements over them, each call carrying the user's token (duckdb-acl spec 223). For each user the pool acts
+for, acl keeps a record: a session of the user's with no connection of its own, whose principal names the pool as
+its **actor**. acl opens it with the user's token and ends it when that token expires; the user's next call opens a
+new one. tresor acts for such a session as for a user's own (specs/061): it exchanges the token at the open, uses
+the grant in the user's context and for the user's management, and revokes it at the end. So there is an exchange
+and a grant per user per token lifetime, made at the user's first call in it. Three things differ:
+
+- **Nothing is served across statements.** What tresor fetches for the session serves only the statement that asked:
+  the list, a secret's material, a variable, a computed value the service lets be reused. A statement is acl's: one
+  id on every connection its work runs on (a call's bind and execution, a scalar call per chunk, a call script),
+  and within it a secret is fetched once. The next statement lists and fetches again, and drops what the earlier
+  ones fetched; the session's end drops the last statement's. A grant revoked at the
+  service therefore refuses the next statement, not one minutes later. The session's end, a refused grant and a
+  logoff stop the serving at once, within a running statement too.
+- **It fails closed.** In the user's context, a lookup tresor cannot answer is an error, never "no match", which
+  would let DuckDB take another storage's secret (the node's own). That covers a service it cannot reach, a grant
+  that failed or was refused, and a session that ended. `duckdb_secrets()` then lists nothing of the service's.
+- **Its events name the pool**: `actor` and `actor_session` ([the audit](./reference.md#the-audit)).
+
+The cost: a statement of such a session pays a list and a material fetch for each secret it uses, and a mint for
+each computed value - once per statement, not per chunk or per file.
+
 ## What tresor did: audit and traces
 
 tresor records what it did as events: logins and logouts, secret lookups and refreshes, writes, drops,
 annotations, grants and revocations, and on a duckdb-acl node each session's delegation grant
 (obtained, failed, revoked, rejected, expired). An event names:
-- the service and the caller;
+- the service and the caller (on a session a service's pool acts in, the pool too);
 - the secret (never its material);
 - the outcome, and for a refusal a bounded reason code;
 - the time the service took.

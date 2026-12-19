@@ -1,0 +1,643 @@
+# name: test/sql/attach/acting.test
+# description: a session a service's pool acts in (specs/061) - delegation as the user's, nothing served to another statement, fail closed, the pool in the audit
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require acl_stub
+
+require httpfs
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+# the fake's switches as a run starts, whatever an earlier failed run of this file left on
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_up');
+----
+{"ok": true}
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_allow_material');
+----
+{"ok": true}
+
+# what the acting realm answered (specs/061): lists and material fetches under a grant, material fetches as the node
+statement ok
+CREATE MACRO fake(what) AS (SELECT regexp_extract(content, '"' || what || '": ([^,}]*)', 1)::INTEGER FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_stats'));
+
+statement ok
+CREATE SECRET etl_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+# a secret of the node's own, in duckdb's memory, covering what the service's node_lake covers (less closely): where
+# a user's lookup must never land when tresor cannot answer it
+statement ok
+CREATE SECRET local_lake (TYPE s3, SCOPE 's3://', KEY_ID 'LOCAL');
+
+statement ok
+SELECT acl_stub_publisher('acl_stub (ACLC 2)');
+
+query I
+SELECT acl_stub_audit_listen();
+----
+true
+
+statement ok
+SET tresor_audit_level = 'all';
+
+statement ok
+CALL enable_logging('tresor');
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 5);
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+node_lake	corp
+
+# --- a record: acl's session of a pool's user (duckdb-acl spec 223), opened with the user's token ---------------
+
+statement ok
+SET acl_stub_user = 'alice';
+
+statement ok
+SET acl_stub_actor = 'svc-pool';
+
+statement ok
+SET acl_stub_actor_issuer = 'https://idp.example';
+
+statement ok
+SET acl_stub_actor_session = 'pool-1';
+
+# delegated as any session: the token exchanged, a grant for the user - and the event names the pool
+query I
+SELECT acl_stub_open('r1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+query I
+SELECT acl_stub_audit_last('session_grant', true);
+----
+ok||corp|r1|alice||||obtained|timed|subject:https://idp.example|svc-pool|pool-1
+
+statement ok
+SET VARIABLE lists = fake('delegated_lists');
+
+statement ok
+SET VARIABLE fetches = fake('delegated_fetches');
+
+# --- one statement's work: its list and material fetched once ---------------------------------------------------
+
+statement ok
+SET acl_stub_statement = 1;
+
+statement ok
+SET acl_stub_user_context = true;
+
+statement ok
+SET acl_stub_session = 'r1';
+
+# a scalar call per chunk, a bind and an execution - queries of their own, all of one statement (acl's id)
+query I
+SELECT count(DISTINCT tresor_secret_param('node_lake', 'key_id')) FROM range(5000);
+----
+1
+
+query I
+SELECT acl_stub_audit_last('lookup', true);
+----
+ok||corp|r1|alice|||node_lake||timed|subject:https://idp.example|svc-pool|pool-1
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+node_lake	corp
+
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+statement ok
+SET acl_stub_session = '';
+
+query II
+SELECT fake('delegated_lists') - getvariable('lists'), fake('delegated_fetches') - getvariable('fetches');
+----
+1	1
+
+# --- the next statement: nothing of the first served - listed and fetched again ---------------------------------
+
+statement ok
+SET acl_stub_statement = 2;
+
+statement ok
+SET acl_stub_session = 'r1';
+
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+node_lake	corp
+
+statement ok
+SET acl_stub_session = '';
+
+query II
+SELECT fake('delegated_lists') - getvariable('lists'), fake('delegated_fetches') - getvariable('fetches');
+----
+2	2
+
+# --- a user's own session (no actor) and the node: cached as before, across statements -------------------------
+
+statement ok
+SET acl_stub_actor_session = '';
+
+query I
+SELECT acl_stub_open('s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+# none of the pool in an own session's events
+query I
+SELECT acl_stub_audit_last('session_grant', true);
+----
+ok||corp|s1|alice||||obtained|timed||
+
+statement ok
+SET acl_stub_session = 's1';
+
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+query I
+SELECT acl_stub_audit_last('lookup', true);
+----
+ok||corp|s1|alice|||node_lake||timed||
+
+statement ok
+SET acl_stub_statement = 3;
+
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+statement ok
+SET acl_stub_session = '';
+
+query II
+SELECT fake('delegated_lists') - getvariable('lists'), fake('delegated_fetches') - getvariable('fetches');
+----
+3	3
+
+statement ok
+SET VARIABLE node_fetches = fake('node_fetches');
+
+query I
+SELECT tresor_secret_param('shared_lake', 'key_id');
+----
+VARCHAR NODE-SHARED
+
+statement ok
+SET acl_stub_statement = 4;
+
+query I
+SELECT tresor_secret_param('shared_lake', 'key_id');
+----
+VARCHAR NODE-SHARED
+
+query I
+SELECT fake('node_fetches') - getvariable('node_fetches');
+----
+1
+
+# --- the pool's connection: a USE is the node's, a MANAGE goes through the grant - for the statement only -------
+
+statement ok
+SET acl_stub_user_context = false;
+
+statement ok
+SET acl_stub_statement = 5;
+
+statement ok
+SET acl_stub_session = 'r1';
+
+# outside the user's context a lookup is the node's (specs/056); its event names the session and the pool
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR client:etl
+
+query I
+SELECT acl_stub_audit_last('lookup', true);
+----
+ok||corp|r1|alice|||traced||timed|subject:https://idp.example|svc-pool|pool-1
+
+query II
+SELECT subject, actor FROM corp.whoami();
+----
+alice	client:etl
+
+query I
+SELECT count(*) > 0 FROM corp.secrets() WHERE name = 'shared_lake';
+----
+true
+
+# the user's context of the same statement: the list secrets() fetched serves it
+statement ok
+SET acl_stub_user_context = true;
+
+query I
+SELECT tresor_secret_param('shared_lake', 'key_id');
+----
+VARCHAR NODE-SHARED
+
+statement ok
+SET acl_stub_session = '';
+
+query II
+SELECT fake('delegated_lists') - getvariable('lists'), fake('delegated_fetches') - getvariable('fetches');
+----
+4	4
+
+# ...and nothing of it the next statement's
+statement ok
+SET acl_stub_statement = 6;
+
+statement ok
+SET acl_stub_session = 'r1';
+
+query I
+SELECT tresor_secret_param('shared_lake', 'key_id');
+----
+VARCHAR NODE-SHARED
+
+statement ok
+SET acl_stub_session = '';
+
+query II
+SELECT fake('delegated_lists') - getvariable('lists'), fake('delegated_fetches') - getvariable('fetches');
+----
+5	5
+
+# --- the user's grant revoked at the service: the next statement is refused - never another storage's secret ----
+
+statement ok
+SET acl_stub_statement = 7;
+
+statement ok
+SET acl_stub_session = 'r1';
+
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_revoke_grants?user=alice');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_session = 'r1';
+
+# within the statement its view serves, as for any session
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+statement ok
+SET acl_stub_statement = 8;
+
+statement error
+SELECT name FROM which_secret('s3://acting/x.parquet', 's3');
+----
+no longer accepts this acl session's delegation grant
+
+query I
+SELECT acl_stub_audit_last('session_grant', true);
+----
+denied|unauthenticated|corp|r1|alice||||rejected|untimed|subject:https://idp.example|svc-pool|pool-1
+
+statement error
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+no longer accepts this acl session's delegation grant
+
+statement ok
+SET acl_stub_session = '';
+
+# --- the record's token expires: acl ends it, and the user's next call opens a new one - a new grant -------------
+
+query I
+SELECT acl_stub_close('r1', 'expired');
+----
+1
+
+statement ok
+SET acl_stub_actor_session = 'pool-1';
+
+query I
+SELECT acl_stub_open('r2', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+query I
+SELECT acl_stub_audit_last('session_grant', true);
+----
+ok||corp|r2|alice||||obtained|timed|subject:https://idp.example|svc-pool|pool-1
+
+statement ok
+SET acl_stub_statement = 9;
+
+statement ok
+SET acl_stub_session = 'r2';
+
+query I
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+VARCHAR NODE
+
+# the grant rejected during a statement (a MANAGE call meets the 401): the statement is served nothing more
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_revoke_grants?user=alice');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_session = 'r2';
+
+statement error
+SELECT * FROM corp.whoami();
+----
+no longer accepts this acl session's delegation grant
+
+statement error
+SELECT name FROM which_secret('s3://acting/x.parquet', 's3');
+----
+no longer accepts this acl session's delegation grant
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT acl_stub_close('r2', 'expired');
+----
+1
+
+# --- the record closes while its statement runs: the statement is served nothing more -------------------------
+
+query I
+SELECT acl_stub_open('r3', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_statement = 10;
+
+statement ok
+SET acl_stub_session = 'r3';
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+node_lake	corp
+
+query I
+SELECT acl_stub_close('r3', 'killed');
+----
+1
+
+statement error
+SELECT name FROM which_secret('s3://acting/x.parquet', 's3');
+----
+no delegation grant here
+
+statement ok
+SET acl_stub_session = '';
+
+# --- the service unreachable in the user's context: an error, never another storage's secret --------------------
+
+query I
+SELECT acl_stub_open('r4', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_down');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_statement = 11;
+
+statement ok
+SET acl_stub_session = 'r4';
+
+statement error
+SELECT name FROM which_secret('s3://acting/x.parquet', 's3');
+----
+could not list the secrets for this statement of an acting acl session
+
+statement error
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+could not list the secrets for this statement of an acting acl session
+
+# a listing sends duckdb nowhere else: it lists nothing of the service's
+query I
+SELECT count(*) FROM duckdb_secrets() WHERE storage = 'corp';
+----
+0
+
+# outside the user's context the lookup is the node's, as before
+statement ok
+SET acl_stub_user_context = false;
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+node_lake	corp
+
+statement ok
+SET acl_stub_user_context = true;
+
+statement ok
+SET acl_stub_session = '';
+
+# a user's own session keeps today's behaviour: its first statement during an outage matches nothing in the service
+# (a follow-up of specs/061)
+statement ok
+SET acl_stub_actor_session = '';
+
+query I
+SELECT acl_stub_open('s2', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 's2';
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+local_lake	memory
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_up');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_statement = 12;
+
+statement ok
+SET acl_stub_session = 'r4';
+
+query II
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+node_lake	corp
+
+# the service refusing to pass on `use` for the user at the material (403 actor_not_allowed): an error in the user's
+# context, never "no match" - which would send duckdb to the node's local_lake
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_refuse_material');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_statement = 13;
+
+statement ok
+SET acl_stub_session = 'r4';
+
+statement error
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+HTTP 403 actor_not_allowed
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_allow_material');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_session = 'r4';
+
+# an acting session's work without acl's statement id: refused, never kept
+statement ok
+SET acl_stub_statement = 0;
+
+statement error
+SELECT tresor_secret_param('node_lake', 'key_id');
+----
+published no statement id for this acting session's work
+
+statement ok
+SET acl_stub_session = '';
+
+# --- duckdb's log: the pool on an acting session's rows, none on an own session's -------------------------------
+
+query II
+SELECT DISTINCT actor, actor_session FROM duckdb_logs_parsed('tresor') WHERE acl_session = 'r1' AND kind = 'lookup';
+----
+subject:https://idp.example|svc-pool	pool-1
+
+query I
+SELECT count(*) FROM duckdb_logs_parsed('tresor') WHERE acl_session = 's1' AND actor IS NOT NULL;
+----
+0
+
+# the grant's events of a record name the pool too: obtained at its open, revoked at its close
+query III
+SELECT detail, actor, actor_session FROM duckdb_logs_parsed('tresor') WHERE kind = 'session_grant' AND acl_session = 'r3' ORDER BY seq;
+----
+obtained	subject:https://idp.example|svc-pool	pool-1
+revoked	subject:https://idp.example|svc-pool	pool-1
+
+statement ok
+SELECT acl_stub_close('r4', 'client');
+
+statement ok
+SELECT acl_stub_close('s1', 'client');
+
+statement ok
+SELECT acl_stub_close('s2', 'client');
+
+statement ok
+DETACH corp;
+
+# --- a computed value (specs/048) the service lets be reused: for the statement only -----------------------------
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/actmint' AS mcorp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 5);
+
+statement ok
+SET acl_stub_actor_session = 'pool-1';
+
+query I
+SELECT acl_stub_open('r5', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_statement = 20;
+
+statement ok
+SET acl_stub_session = 'r5';
+
+statement ok
+SET VARIABLE minted = (SELECT mcorp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR);
+
+query I
+SELECT getvariable('minted') LIKE 'S:alice:%:cba';
+----
+true
+
+query I
+SELECT mcorp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR = getvariable('minted');
+----
+true
+
+statement ok
+SET acl_stub_statement = 21;
+
+query I
+SELECT v LIKE 'S:alice:%:cba' AND v <> getvariable('minted') FROM (SELECT mcorp.mint('sess_bk', 'private_key', 'abc'::BLOB)::VARCHAR AS v);
+----
+true
+
+statement ok
+SET acl_stub_session = '';
+
+statement ok
+SELECT acl_stub_close('r5', 'client');
+
+statement ok
+DETACH mcorp;

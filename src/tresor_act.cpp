@@ -103,9 +103,11 @@ void ActScan(ClientContext &context, TableFunctionInput &input, DataChunk &outpu
 			event.event.acl_session = "?";
 		} else {
 			event.event.acl_session = view.session_id.empty() ? "?" : view.session_id;
-			event.event.user = view.principal.issuer.empty()
-			                       ? view.principal.subject
-			                       : "subject:" + view.principal.issuer + "|" + view.principal.subject;
+			event.event.user = PrincipalName(view.principal.issuer, view.principal.subject);
+			if (!view.principal.actor.Empty()) {
+				event.event.actor = PrincipalName(view.principal.actor.issuer, view.principal.actor.subject);
+				event.event.actor_session = view.principal.actor.session;
+			}
 			event.event.correlation_id = view.correlation_id;
 		}
 		event.Denied("other", "under a duckdb-acl session");
