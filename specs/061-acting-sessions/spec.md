@@ -10,12 +10,13 @@
 
 ## Summary
 
-duckdb-acl spec 223 lets a service's pool session run calls for its users: each call carries the user's token, and acl
-runs it in an **acting session** - a real acl session of the user's, opened by the pool's session, whose
-`principal.actor` names the pool (ext-common spec 023). For tresor it is a session like any other: the observer gets
-the user's token at its open, exchanges it and holds a delegation grant (specs/008, platform spec 019), and a call in
-the user's context resolves the user's secrets through it (specs/056, 059). One thing differs: the session lives as
-long as the pool keeps using it, and the pool is a service, not the user. So nothing tresor fetched for an acting
+duckdb-acl spec 223 lets a service's pool session run statements as its users: each call carries the user's token,
+and acl decides the statement as the user's on the pool's connection. For each user of a pool session acl keeps a
+record in its session map - no connection, no state - whose `principal.actor` names the pool (ext-common spec 023);
+this spec calls it an **acting session**. For tresor it is a session like any other: the observer gets the user's
+token at its open, exchanges it and holds a delegation grant (specs/008, platform spec 019), and a call in the user's
+context bound to it resolves the user's secrets through it (specs/056, 059). One thing differs: it lives as long as
+the pool keeps acting for that user, and the pool is a service, not the user. So nothing tresor fetched for an acting
 session outlives the statement that fetched it, and tresor's audit names the pool.
 
 ## Problem
