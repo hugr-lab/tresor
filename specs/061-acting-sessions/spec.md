@@ -159,11 +159,11 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
 - Not covered by a test: two statements of one session at once (a lower id arriving late, `superseded`), a write
   during a first list, `Invalidate` / `InvalidateVariable` on `acting_views`, variables, and the views' drop at a
   close or a grant rejection during a statement - the tests' refusals there come from the grant (`GrantFor`), which
-  refuses before any view is looked at. Also: a logoff during a statement (a node acting for
-  sessions logs in as a service, which `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with
-  `acl_views`. The hugr-node e2e waits for duckdb-acl
-  spec 223, and so does `scripts/ci/acl_checkout.sh`: its `ACL_COMMIT` stamps ACLC 4, and the real-acl run refuses
-  the stamps until it moves to an acl with ACLC 5 - until then CI's `Build + test` stops there, before any test.
+  refuses before any view is looked at. Also: a logoff during a statement (a node acting for sessions logs in as a
+  service, which `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with `acl_views`. The hugr-node e2e
+  waits for hugr-node to take acl, tresor and acl-otel.
+- `scripts/ci/acl_checkout.sh`'s `ACL_COMMIT` is duckdb-acl #398's merge (83ba6e2, spec 223; duckdb-ext-common
+  v0.20.0, ACLC 5): the real-acl run takes the stamps from there.
 
 ## Alternatives considered
 
