@@ -5,8 +5,8 @@ MSVC decorates a symbol with the class-key it FIRST sees in a translation unit (
 tell): a header saying `class PolicyStore;` ahead of `struct PolicyStore {` makes every function
 taking a `shared_ptr<PolicyStore>` link as a different symbol in the files that saw the forward
 declaration first. clang and gcc do not care, so it builds on Linux and macOS and fails to link on
-windows_amd64 only - in the Distribution build on main, after the merge (duckdb-acl #399). The rule is
-mechanical, so a machine enforces it. Copied from duckdb-acl's scripts/ci/check_forward_decls.py.
+Windows (MSVC) only - in the Distribution build on main, after the merge (duckdb-acl #399). The rule is
+mechanical, so a machine enforces it. Adapted from duckdb-acl's scripts/ci/check_forward_decls.py.
 
 The definitions are read from our sources, duckdb-ext-common and duckdb's headers; a name defined
 with both keys (two namespaces) accepts either.
@@ -15,7 +15,9 @@ import glob
 import re
 import sys
 
-DEFINITION = re.compile(r"^\s*(?:template\s*<[^>]*>\s*)?(class|struct)\s+(?:DUCKDB_API\s+)?(\w+)\b[^;()]*\{")
+# not `struct Outer::Inner {` (a nested type defined outside its class): that defines Inner, not Outer
+DEFINITION = re.compile(
+    r"^\s*(?:template\s*<[^>]*>\s*)?(class|struct)\s+(?:DUCKDB_API\s+)?(\w+)\b(?!\s*(?:<[^;{]*>)?\s*::)[^;()]*\{")
 FORWARD = re.compile(r"^\s*(class|struct)\s+(\w+)\s*;")
 
 
@@ -54,6 +56,6 @@ for path in ours:
 if bad:
     print("\n".join(bad))
     print("A forward declaration repeats its definition's class-key: MSVC mangles with the first one it sees, "
-          "and the link fails on windows_amd64 only.")
+          "and the link fails on Windows (MSVC) only.")
     sys.exit(1)
 print("forward declarations: every one repeats its definition's class-key")
