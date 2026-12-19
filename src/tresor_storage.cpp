@@ -858,10 +858,13 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 			fetching.lock();
 		} else if (!fetching.try_lock()) {
 			lock_guard<mutex> guard(lock);
-			if (logged_off || !Serves(caller, view)) {
+			if (!logged_off && !Serves(caller, view)) {
+				continue; // emptied or superseded since the check above: the view that serves now
+			}
+			if (logged_off) {
 				view_out = nullptr;
 				if (caller.fail_closed) {
-					NoList(caller, logged_off ? "the catalog's login is logged off" : string());
+					NoList(caller, "the catalog's login is logged off");
 				}
 				return vector<Descriptor>();
 			}
@@ -883,9 +886,12 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 		try {
 			auto fresh = FetchDescriptors(caller);
 			lock_guard<mutex> guard(lock);
-			if (epoch == started_epoch && session == caller.session && view.superseded) {
-				// the session's next statement dropped this view meanwhile (specs/061): the list was answered to
-				// this statement - served to it once, never kept
+			if (epoch == started_epoch && session == caller.session && view.superseded &&
+			    acting_views.find(caller.acl_session) != acting_views.end() && actor &&
+			    actor->Serves(caller.acl_session)) {
+				// the session's next statement dropped this view meanwhile (specs/061), and the session is still
+				// served (a close or a refused grant drops its entry): the list was answered to this statement -
+				// served to it once, never kept
 				return fresh;
 			}
 			if (epoch != started_epoch || !Serves(caller, view)) {
@@ -900,7 +906,7 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 				// view's empty one would answer "no match"
 				return fresh;
 			}
-			return view.descriptors; // a write meanwhile: the list in hand is already old
+			return view.descriptors; // the list just stored, or after a write meanwhile the view's own
 		} catch (PermissionException &) {
 			if (caller.IsNode()) {
 				lock_guard<mutex> guard(lock);

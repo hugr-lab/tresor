@@ -11,6 +11,17 @@ require httpfs
 statement ok
 LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
 
+# the fake's switches as a run starts, whatever an earlier failed run of this file left on
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_up');
+----
+{"ok": true}
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_allow_material');
+----
+{"ok": true}
+
 # what the acting realm answered (specs/061): lists and material fetches under a grant, material fetches as the node
 statement ok
 CREATE MACRO fake(what) AS (SELECT regexp_extract(content, '"' || what || '": ([^,}]*)', 1)::INTEGER FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_stats'));

@@ -146,7 +146,11 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
     a refused grant - no longer leaves a locked mutex freed under the lookup.
   - A view dropped by its session's next statement while its list was fetched is marked `superseded`, and that list
     is served to its own statement once, uncached, as `MaterialOf` serves a material - not fetched again, and never
-    "the session is over" for a statement that is not.
+    "the session is over" for a statement that is not - while the session is still served: a close or a refused
+    grant meanwhile drops the session's entry, and the lookup is refused as before. A lookup that finds its view
+    being fetched by another and dropped meanwhile takes the view that serves now, as the first check does. Two
+    newer statements dropping a statement's views in both rounds still end in "the session is over" (a pool running
+    many statements of one user at once).
   - A write while a view's first list is fetched no longer answers its empty list ("no match", for any caller): the
     fetched list is served to that lookup, uncached.
   - In the user's context, a material's `403` other than `no_verb` (`actor_not_allowed`: the delegation refused) is an
