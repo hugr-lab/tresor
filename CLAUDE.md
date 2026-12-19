@@ -142,7 +142,7 @@ pointers, braces always, short comments. 2.0 API drift to expect: `ScalarFunctio
   who is an admin, as the service's policy allows. On a duckdb-acl node (specs/056) the grant serves
   management and the lookups of acl's user context (`user_context`, ACLC 4) in a catalog acting for sessions;
   every other lookup of a session's statement is the node's, gated by acl. A session a service's pool acts in
-  (`principal.actor`, specs/061) keeps nothing between statements (views by acl's statement id) and fails closed in
+  (`principal.actor`, specs/061) serves nothing across statements (views by acl's statement id) and fails closed in
   the user's context.
 - **The protocol page is normative**: a change to requests/responses is a change to
   `website/docs/protocol.md`, in the same PR.
