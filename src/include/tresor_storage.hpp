@@ -152,7 +152,8 @@ private:
 		vector<Descriptor> descriptors;
 		int64_t listed_at = 0;
 		int64_t failed_at = 0;
-		bool listed = false; // a view never listed waits for its first list instead of matching nothing
+		bool listed = false;     // a view never listed waits for its first list instead of matching nothing
+		bool superseded = false; // an acting session's view dropped by its next statement (specs/061), not emptied
 		unordered_map<string, Material> materials;
 		unordered_map<string, CachedVariable> variables; // specs/018: this caller's values, by name
 		unordered_map<string, MintCached> mints;         // specs/048: by (secret, version, param, input, context)

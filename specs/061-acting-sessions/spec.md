@@ -1,4 +1,4 @@
-# Spec 061: a session a pool acts in - delegation as the user's, nothing kept between statements
+# Spec 061: a session a pool acts in - delegation as the user's, nothing served across statements
 
 - **Status**: implemented (accepted 2026-12-19)
 - **Date**: 2026-12-19
@@ -55,7 +55,7 @@ other lookup is the node's. Management (`corp.secrets()`, a write, a drop - `MAN
 connection the session is published on - for a pool's statement acting as the user, that is the user's management.
 Whether such a function is callable at all is acl's (the user's `secrets` capability, acl spec 082).
 
-### Nothing kept between statements
+### Nothing served across statements
 
 An acting session's views are the **statement's**: keyed by (the acting session, `AclSessionView::statement` - acl's
 id of the decided statement, the same on every connection its work runs on: the pool's, a user call's bind and
@@ -65,7 +65,8 @@ execution, a scalar call per chunk, a call script; ext-common spec 023), held in
   reads the list and the material once);
 - a view is never served to another statement: a lookup of the session's next statement wipes the older views and
   starts empty;
-- the session's close wipes its views;
+- the session's close wipes its views - the last statement's view stays in memory until then, or until the session's
+  next statement, never served;
 - every invalidation that walks `acl_views` walks `acting_views` too (`ForgetSession`, `GrantRejected`,
   `ResetCaches` - a logoff -, `Invalidate`, `InvalidateVariable`), and `Serves()` judges an acting view as it judges a
   session's, so a running statement stops being served the moment its session closes, its grant is rejected or the
@@ -94,8 +95,9 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
   What it keeps between statements is the grant (until the session ends) - tresor-server keeps what it minted under it
   (spec 059). duckdb's external file cache (GLOBAL, on by default) holds bytes a user call read with the user's
   credentials, revalidated per open - acl spec 207's known limit, unchanged here.
-- Fails closed: another contract version's connection state is refused (as today); a failed grant refuses the user's
-  context; an unreachable service throws in the user's context.
+- Fails closed: a failed grant refuses the user's context; an unreachable service throws in the user's context. (A
+  connection state of another contract version is refused as today, as "no match": an acting catalog never meets one,
+  since acting for sessions needs acl's contract 5.)
 - Cost: an acting session's statement pays a list and a material fetch per secret it uses (and a mint per dynamic
   secret) - once per statement, not per chunk.
 
@@ -139,10 +141,25 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
   off - the next statement is served the first one's list and material, a revoked grant's next statement still
   answered, a mint reused across statements; fail closed off - a revoked grant's next statement and an outage both
   answer the node's `memory` secret.
-- Not covered by a test: a logoff during a statement (a node acting for sessions logs in as a service, which
-  `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with `acl_views`. The hugr-node e2e waits for duckdb-acl
+- After the review (2026-12-19):
+  - `Snapshot` holds the view past its fetch lock (`hold`): a view dropped meanwhile - its next statement, its close,
+    a refused grant - no longer leaves a locked mutex freed under the lookup.
+  - A view dropped by its session's next statement while its list was fetched is marked `superseded`, and that list
+    is served to its own statement once, uncached, as `MaterialOf` serves a material - not fetched again, and never
+    "the session is over" for a statement that is not.
+  - A write while a view's first list is fetched no longer answers its empty list ("no match", for any caller): the
+    fetched list is served to that lookup, uncached.
+  - In the user's context, a material's `403` other than `no_verb` (`actor_not_allowed`: the delegation refused) is an
+    error, not "no match" (acting.test, with the fake's `/_acting_refuse_material`; without the fix the lookup
+    answered the node's `local_lake`).
+- Not covered by a test: two statements of one session at once (a lower id arriving late, `superseded`), a write
+  during a first list, `Invalidate` / `InvalidateVariable` on `acting_views`, variables, and the views' drop at a
+  close or a grant rejection during a statement - the tests' refusals there come from the grant (`GrantFor`), which
+  refuses before any view is looked at. Also: a logoff during a statement (a node acting for
+  sessions logs in as a service, which `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with
+  `acl_views`. The hugr-node e2e waits for duckdb-acl
   spec 223, and so does `scripts/ci/acl_checkout.sh`: its `ACL_COMMIT` stamps ACLC 4, and the real-acl run refuses
-  the stamps until it moves to an acl with ACLC 5.
+  the stamps until it moves to an acl with ACLC 5 - until then CI's `Build + test` stops there, before any test.
 
 ## Alternatives considered
 

@@ -27,7 +27,8 @@ a sqllogictest can only steer the fake through what it attaches:
                the client only carries the grant); writes under a grant are refused. specs/061: the lists and
                material fetches are counted, under a grant and as the node (/_stats: delegated_lists,
                delegated_fetches, node_fetches); /_acting_down (/_acting_up) makes the list under a grant answer
-               503; /_revoke_grants?user=<subject> drops that user's grants
+               503; /_acting_refuse_material (/_acting_allow_material) makes a material fetch under a grant answer
+               403 actor_not_allowed; /_revoke_grants?user=<subject> drops that user's grants
     shifty     like acting, but its discovery names another audience ("payroll-api") than the node's token has
     mint       computed params (specs/048): its own secrets (MINT_SECRETS) with an `unwrap` operation computed as a
                known function of the input (no crypto: the client only carries bytes), cache_ttl, and
@@ -354,6 +355,9 @@ IDP_STATS = {"authorize": 0, "refresh": 0, "refresh_scope": "", "revoked_tokens"
 # specs/061: the acting realms' secrets list under a grant answers 503 - the service down for a session's statements
 # (/_acting_down, /_acting_up); /_revoke_grants?user=<subject> drops that user's grants, as an administrator would
 ACTING_DOWN = [False]
+# specs/061: a material fetch under a grant answers 403 actor_not_allowed (/_acting_refuse_material,
+# /_acting_allow_material) - the service will not pass on `use` for the user through this node
+ACTING_REFUSE_MATERIAL = [False]
 CONTROL_ANSWER = {"ok": True}
 # specs/013: services that prove themselves without a secret - public keys from the test script's key directory
 KEYS = os.environ.get("TRESOR_TEST_KEYS", "")
@@ -696,10 +700,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if urllib.parse.urlparse(self.path).path in ("/_stats", "/_forget", "/_page_login", "/_fail_refresh",
                                                      "/_consumers", "/_acting_down", "/_acting_up",
+                                                     "/_acting_refuse_material", "/_acting_allow_material",
                                                      "/_revoke_grants"):
             # httpfs asks HEAD first: the size of what GET will answer (the stats are read under the lock there)
             with LOCK:
-                if urllib.parse.urlparse(self.path).path in ("/_acting_down", "/_acting_up", "/_revoke_grants"):
+                if urllib.parse.urlparse(self.path).path in ("/_acting_down", "/_acting_up", "/_acting_refuse_material",
+                                                             "/_acting_allow_material", "/_revoke_grants"):
                     size = len(json.dumps(CONTROL_ANSWER).encode())
                 elif self.path == "/_consumers":
                     size = len(json.dumps(SEEN).encode())
@@ -804,6 +810,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in ("/_acting_down", "/_acting_up"):  # specs/061
             with LOCK:
                 ACTING_DOWN[0] = url.path == "/_acting_down"
+            self.send(200, CONTROL_ANSWER)
+            return
+        if url.path in ("/_acting_refuse_material", "/_acting_allow_material"):  # specs/061
+            with LOCK:
+                ACTING_REFUSE_MATERIAL[0] = url.path == "/_acting_refuse_material"
             self.send(200, CONTROL_ANSWER)
             return
         if url.path == "/_revoke_grants":  # specs/061: an administrator revokes a user's grants at the service
@@ -1203,6 +1214,11 @@ class Handler(BaseHTTPRequestHandler):
                                               "invalid_grant: the user's session has ended")
             return
         sec = listing[name]
+        with LOCK:
+            refuse = actor and ACTING_REFUSE_MATERIAL[0]
+        if refuse:
+            self.problem(403, "actor_not_allowed", "this server may not pass on use for this user")
+            return
         with LOCK:
             IDP_STATS["delegated_fetches" if actor else "node_fetches"] += 1
         body = dict(descriptor(name, sec), params=sec["params"], redact_keys=[], expires_at=None)

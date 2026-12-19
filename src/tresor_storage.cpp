@@ -776,7 +776,11 @@ shared_ptr<TresorSecretStorage::View> TresorSecretStorage::ViewOf(const Caller &
 	if (caller.PerStatement()) {
 		// the session's next statement: what its earlier statements fetched goes now - never served to this one
 		auto &views = acting_views[caller.acl_session];
-		views.erase(views.begin(), views.lower_bound(caller.statement));
+		auto older = views.lower_bound(caller.statement);
+		for (auto it = views.begin(); it != older; ++it) {
+			it->second->superseded = true; // a lookup of that statement still fetching answers once, uncached
+		}
+		views.erase(views.begin(), older);
 		views[caller.statement] = view;
 	} else {
 		acl_views[caller.acl_session] = view;
@@ -812,7 +816,10 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 			}
 			return vector<Descriptor>();
 		}
-		auto &view = *view_out;
+		// kept alive here, past `fetching` below: view_out may be cleared while its fetch_lock is held, and the
+		// maps may drop the view meanwhile
+		auto hold = view_out;
+		auto &view = *hold;
 		// logged off (specs/025): nothing held is served - the list is asked for, which takes up a new login (or
 		// waits for one in progress); without one, nothing, and not asked again for a while unless a login is under
 		// way (each ask reads the credential store)
@@ -876,15 +883,24 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 		try {
 			auto fresh = FetchDescriptors(caller);
 			lock_guard<mutex> guard(lock);
+			if (epoch == started_epoch && session == caller.session && view.superseded) {
+				// the session's next statement dropped this view meanwhile (specs/061): the list was answered to
+				// this statement - served to it once, never kept
+				return fresh;
+			}
 			if (epoch != started_epoch || !Serves(caller, view)) {
 				continue; // the caches were emptied meanwhile (another login): this answer is not the view's
 			}
-			if (generation == started) { // a write meanwhile: this list is already old
+			if (generation == started) {
 				view.descriptors = std::move(fresh);
 				view.listed_at = NowSeconds();
 				view.listed = true;
+			} else if (!view.listed) {
+				// a write meanwhile, and nothing listed yet: this list is served to this lookup, not kept - the
+				// view's empty one would answer "no match"
+				return fresh;
 			}
-			return view.descriptors;
+			return view.descriptors; // a write meanwhile: the list in hand is already old
 		} catch (PermissionException &) {
 			if (caller.IsNode()) {
 				lock_guard<mutex> guard(lock);
@@ -1022,6 +1038,13 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		audited.Answer(response);
 		throw IOException("tresor: the secret %s of %s: %s", d.name, caller.session->Info().host,
 		                  DescribeProblem(response.status, response.body));
+	}
+	if (response.status == 403 && caller.fail_closed && ProblemType(response.body) != "no_verb") {
+		// the user's context of an acting session (specs/061): a refusal of the delegation (actor_not_allowed) is
+		// not "no match", which would send duckdb to the node's secrets
+		audited.Answer(response);
+		throw PermissionException("tresor: the secret %s of %s: %s", d.name, caller.session->Info().host,
+		                          DescribeProblem(response.status, response.body));
 	}
 	if (response.status == 404 || response.status == 403) {
 		// gone, or no longer ours to use, since the list was fetched: not a match - and the list is stale

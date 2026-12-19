@@ -180,10 +180,11 @@ new one. tresor acts for such a session as for a user's own (specs/061): it exch
 the grant in the user's context and for the user's management, and revokes it at the end. So there is an exchange
 and a grant per user per token lifetime, made at the user's first call in it. Three things differ:
 
-- **Nothing is kept between statements.** What tresor fetches for the session serves only the statement that asked:
+- **Nothing is served across statements.** What tresor fetches for the session serves only the statement that asked:
   the list, a secret's material, a variable, a computed value the service lets be reused. A statement is acl's: one
   id on every connection its work runs on (a call's bind and execution, a scalar call per chunk, a call script),
-  and within it a secret is fetched once. The next statement lists and fetches again. A grant revoked at the
+  and within it a secret is fetched once. The next statement lists and fetches again, and drops what the earlier
+  ones fetched; the session's end drops the last statement's. A grant revoked at the
   service therefore refuses the next statement, not one minutes later. The session's end, a refused grant and a
   logoff stop the serving at once, within a running statement too.
 - **It fails closed.** In the user's context, a lookup tresor cannot answer is an error, never "no match", which

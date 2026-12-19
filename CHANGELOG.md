@@ -14,9 +14,10 @@ All notable changes to tresor are documented here. The format follows
   - Delegation is as for the user's own session: the token is exchanged at the record's open, the grant serves the
     user's context and the user's management, and it is revoked at the end. A record ends at its token's `exp`, and
     the user's next call opens a new one with a new grant.
-  - **Nothing is kept between statements.** Its list, material, variables and reusable computed values are the
-    statement's (acl's statement id, ACLC 5), fetched once within it and never served to the next one. The record's
-    end, a refused grant and a logoff stop the serving at once.
+  - **Nothing is served across statements.** Its list, material, variables and reusable computed values are the
+    statement's (acl's statement id, ACLC 5), fetched once within it and never served to the next one. The next
+    statement drops them, and the record's end drops the last statement's. The record's end, a refused grant and a
+    logoff stop the serving at once.
   - **Fails closed** in the user's context: a lookup tresor cannot answer (the service unreachable, a refused or
     failed grant, an ended record) is an error, never "no match" that would let DuckDB take the node's own secret.
   - The audit names the pool: `TresorAuditEvent::actor` / `actor_session` (TRSA 2), on `session_grant` events too,

@@ -507,6 +507,38 @@ SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
 ----
 node_lake	corp
 
+# the service refusing to pass on `use` for the user at the material (403 actor_not_allowed): an error in the user's
+# context, never "no match" - which would send duckdb to the node's local_lake
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_refuse_material');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_statement = 13;
+
+statement ok
+SET acl_stub_session = 'r4';
+
+statement error
+SELECT name, storage FROM which_secret('s3://acting/x.parquet', 's3');
+----
+HTTP 403 actor_not_allowed
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_acting_allow_material');
+----
+{"ok": true}
+
+statement ok
+SET acl_stub_session = 'r4';
+
 # an acting session's work without acl's statement id: refused, never kept
 statement ok
 SET acl_stub_statement = 0;
