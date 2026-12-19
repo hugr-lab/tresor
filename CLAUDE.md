@@ -59,7 +59,7 @@ test/acl/actor.sql          # the actor against real duckdb-acl (test_keycloak.s
 test/keycloak/browser.py    # fills Keycloak's login form: the person's browser in the Keycloak tests
 test/keycloak/device.py     # approves a device login at Keycloak (the link with the code, the login form)
 scripts/ci/                 # smoke_load.sh, test_attach.sh, test_wasm.sh, wasm_imports.py, assert_ran.sh,
-                            #   check_docs_links.py, check_extension_pins.sh
+                            #   check_docs_links.py, check_extension_pins.sh, check_forward_decls.py
 specs/                      # one lightweight spec per feature (see specs/README.md)
 design/                     # LOCAL, gitignored research
 ```
