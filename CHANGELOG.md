@@ -7,6 +7,14 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
+
+For DuckDB v2.0.1. The first version in the community repository since 0.2.0: 0.3.0's build there failed at the
+Windows runners' ccache setup (community-extensions #3959) and was never published. On a duckdb-acl node it needs
+duckdb-acl with the `acl_connection` contract 5 (duckdb-ext-common v0.20.0, duckdb-acl 83ba6e2 or later) and an
+audit consumer built for `tresor_audit` 2 (acl-otel #67); an acl on contract 4 refuses it. Neither is in the
+community repository: they reach a node, with tresor, through hugr-node.
+
 ### Added
 
 - **A session a service's pool acts in** (specs/061, duckdb-acl spec 223): acl's record of a pool's user - a session
@@ -268,7 +276,8 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/hugr-lab/tresor/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hugr-lab/tresor/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hugr-lab/tresor/compare/v0.1.0...v0.1.1
