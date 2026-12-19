@@ -66,7 +66,7 @@ execution, a scalar call per chunk, a call script; ext-common spec 023), held in
 - a view is never served to another statement: a lookup of the session's next statement wipes the older views and
   starts empty;
 - the session's close wipes its views - the last statement's view stays in memory until then, or until the session's
-  next statement, never served;
+  next statement, never served (no sweep by age: the owner, 2026-12-19);
 - every invalidation that walks `acl_views` walks `acting_views` too (`ForgetSession`, `GrantRejected`,
   `ResetCaches` - a logoff -, `Invalidate`, `InvalidateVariable`), and `Serves()` judges an acting view as it judges a
   session's, so a running statement stops being served the moment its session closes, its grant is rejected or the
