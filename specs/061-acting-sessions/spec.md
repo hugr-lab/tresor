@@ -115,7 +115,8 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
   - the node's view and a user's own session still cache as today.
 - Audit: `actor` / `actor_session` on lookups and on `session_grant`; none on an own session's.
 - hugr-node e2e (with acl spec 223): a pool acting for a user reads the user's secret in a user call; after the
-  user's grant is revoked in tresor-server the next statement is refused.
+  user's grant is revoked in tresor-server the next statement is refused. Passed on the stand (below), with the
+  user's `use` revoked.
 
 ## As built
 
@@ -160,10 +161,46 @@ this spec). The actor's `Entry` keeps them from `SessionOpenInfo`, so `session_g
   during a first list, `Invalidate` / `InvalidateVariable` on `acting_views`, variables, and the views' drop at a
   close or a grant rejection during a statement - the tests' refusals there come from the grant (`GrantFor`), which
   refuses before any view is looked at. Also: a logoff during a statement (a node acting for sessions logs in as a
-  service, which `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with `acl_views`. The hugr-node e2e
-  waits for hugr-node to take acl, tresor and acl-otel.
+  service, which `tresor_logoff` refuses); `ResetCaches` drops `acting_views` with `acl_views`.
 - `scripts/ci/acl_checkout.sh`'s `ACL_COMMIT` is duckdb-acl #398's merge (83ba6e2, spec 223; duckdb-ext-common
   v0.20.0, ACLC 5): the real-acl run takes the stamps from there.
+
+## The stand (hugr-platform demo, 2026-12-19)
+
+The duckdb-acl session ran the hugr-node e2e. The setup:
+- **The stand:** minikube (arm64), hugr-platform #98 (branch `charts-node-v0.6.6`), its check `test/demo/lib/actas.sh`.
+- **Versions:**
+  - hugr-node v0.6.6 (duckdb-acl 83ba6e2, tresor 5368042, acl-otel 77ea53c, duckdb-ext-common v0.20.0);
+  - tresor-server 0.11.1;
+  - Keycloak 26.6.4.
+- **The nodes** attach tresor as `hugr_tresor` with `ACT_FOR_SESSIONS`.
+- **The pool** is a client-credentials principal with the role `mcp_pool`, allowed to act for `analyst_a` and
+  `analyst_b`. It works through hugr-front on one durable Flight session, the users' tokens in `x-acl-act-as`.
+- **The secret** is `actas_a` (http), granted `use` to `role:analyst_a` in tresor-server.
+- **The user call** is `demo.my_secret(url)` = `acl_user_call('SELECT name, storage FROM which_secret($1, ''http'')',
+  acl_arg(1))`.
+
+Two runs on the same stand, and both passed:
+- **The user's secret, read in a user call:**
+  - acting for analyst_a, `demo.my_secret` answers `actas_a | hugr_tresor`;
+  - acting for analyst_b on the same pool session, it answers nothing;
+  - acl refuses the pool acting for admin;
+  - the pool alone reads nothing.
+- **A revoke, seen by the next statement:**
+  - `owner.revoke_secret('actas_a', 'role:analyst_a')` was run while the pool session stayed open;
+  - the session's next statement acting for analyst_a answers nothing, and that is no TTL;
+  - the session's other reads (`demo.orders`) still answer.
+
+  The other kind, the user's delegation grant dropped in tresor-server, was not run there. acting.test covers it.
+- **The pool in the events, at the collector through acl-otel:**
+  - `session_grant` `obtained` and `lookup` carry `tresor.actor` (the pool's `subject:`) and `tresor.actor_session`;
+  - per pool session, `tresor.actor_session` is the same on both events and equals acl's `acl.actor.session` on
+    that session's statements: the pool session's ops id;
+  - tresor-server's own audit names the node's client, never the pool (the first follow-up below).
+  - A call that found nothing (analyst_b's, or analyst_a's after the revoke) fetched no material, and no `lookup`
+    was told.
+  - No `revoked` had come when the records were read: the check ends without closing its session, so a record ends
+    at the pool session's idle timeout.
 
 ## Alternatives considered
 
