@@ -1,6 +1,7 @@
 # Spec 058: tresor 0.3.0 - acl's user context, type-scoped administrators, the statement's correlation id
 
-- **Status**: released (tag v0.3.0 on 09c2aac, 2026-12-10); publishing to community in progress
+- **Status**: released (tag v0.3.0 on 09c2aac, 2026-12-10); never published in community - its build there failed
+  at windows_arm64's ccache setup (community-extensions #3959); 0.3.1 goes there instead (specs/062)
 - **Date**: 2026-12-10
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-10): release after the hugr-demo run; the version 0.3.0.
