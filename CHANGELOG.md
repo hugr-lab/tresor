@@ -9,6 +9,20 @@ All notable changes to tresor are documented here. The format follows
 
 ### Added
 
+- **A session a service's pool acts in** (specs/061, duckdb-acl spec 223): acl's record of a pool's user - a session
+  whose principal names the pool as its actor (duckdb-ext-common spec 023).
+  - Delegation is as for the user's own session: the token is exchanged at the record's open, the grant serves the
+    user's context and the user's management, and it is revoked at the end. A record ends at its token's `exp`, and
+    the user's next call opens a new one with a new grant.
+  - **Nothing is served across statements.** Its list, material, variables and reusable computed values are the
+    statement's (acl's statement id, ACLC 5), fetched once within it and never served to the next one. The next
+    statement drops them, and the record's end drops the last statement's. The record's end, a refused grant and a
+    logoff stop the serving at once.
+  - **Fails closed** in the user's context: a lookup tresor cannot answer (the service unreachable, a refused or
+    failed grant, an ended record) is an error, never "no match" that would let DuckDB take the node's own secret.
+  - The audit names the pool: `TresorAuditEvent::actor` / `actor_session` (TRSA 2), on `session_grant` events too,
+    and the `tresor` log type's `actor` and `actor_session` columns.
+
 - **The protocol's `sign`** (specs/060): a computed parameter's second operation, for whatever the caller signs.
   - The secret names the algorithm from an open registry: RSA PKCS#1 v1.5 and PSS (2048/3072/4096 bits, in the name),
     ECDSA P-256/P-384 (DER), Ed25519, ML-DSA and SLH-DSA, pure or prehashed.
@@ -21,6 +35,12 @@ All notable changes to tresor are documented here. The format follows
     serve `sign`. tresor-server serves it from 0.11.0: in its own store every algorithm but SLH-DSA and the `hash-`
     forms, which it refuses (`422`); other key stores serve fewer. From 0.11.1 it also keeps keys in Azure Key Vault,
     AWS KMS and Google Cloud KMS.
+
+### Changed
+
+- **duckdb-ext-common 023** (specs/061): `acl_connection` 5 (`Principal::actor`, `AclSessionView::statement`) and
+  `tresor_audit` 2 (`actor`, `actor_session`). On a duckdb-acl node tresor needs an acl with the contract 5, and an
+  audit consumer (acl-otel) built for `tresor_audit` 2 - the versions refuse each other.
 
 ## [0.3.0] - 2026-12-10
 

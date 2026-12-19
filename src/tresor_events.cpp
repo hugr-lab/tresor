@@ -44,6 +44,8 @@ public:
 		                            {"principal", text},
 		                            {"user", text},
 		                            {"acl_session", text},
+		                            {"actor", text},
+		                            {"actor_session", text},
 		                            {"correlation_id", text},
 		                            {"traceparent", text},
 		                            {"secret", text},
@@ -71,6 +73,8 @@ public:
 		    {"principal", text(event.principal)},
 		    {"user", text(event.user)},
 		    {"acl_session", text(event.acl_session)},
+		    {"actor", text(event.actor)},
+		    {"actor_session", text(event.actor_session)},
 		    {"correlation_id", text(event.correlation_id)},
 		    {"traceparent", text(event.traceparent)},
 		    {"secret", text(event.secret)},
@@ -259,6 +263,9 @@ Audited &Audited::For(const Caller &caller, const string &service) {
 	}
 	event.user = caller.user;
 	event.acl_session = caller.acl_session;
+	// specs/061: a session a service's pool acts in names the pool too
+	event.actor = caller.actor;
+	event.actor_session = caller.actor_session;
 	event.correlation_id = caller.correlation_id;
 	event.traceparent = caller.traceparent;
 	return *this;
