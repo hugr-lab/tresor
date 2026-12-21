@@ -7,6 +7,12 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **duckdb-ext-common v0.21.0** (its spec 024): the shared OIDC core can trust a CA bundle without the system's roots.
+  tresor does not use it: `CA_BUNDLE` is still trusted beside them. The contracts are unchanged. An extension that
+  builds tresor in together with duckdb-acl needs both on this tag.
+
 ## [0.3.1] - 2026-12-19
 
 For DuckDB v2.0.1. The first version in the community repository since 0.2.0: 0.3.0's build there failed at
