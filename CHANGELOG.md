@@ -28,9 +28,10 @@ All notable changes to tresor are documented here. The format follows
 - A service that answers 401 to a session's token when a grant is asked for (specs/063): the session's calls and the
   audit give the service's reason (`unauthenticated`), not a general failure (`transport`). A token the service quotes
   is redacted.
-- **duckdb-ext-common v0.21.0** (its spec 024): the shared OIDC core can trust a CA bundle without the system's roots.
-  tresor does not use it: `CA_BUNDLE` is still trusted beside them. The contracts are unchanged. An extension that
-  builds tresor in together with duckdb-acl needs both on this tag.
+- **duckdb-ext-common v0.22.0**: the `acl_connection` contract is 6 (its spec 025), so a duckdb-acl or acl-otel built for
+  contract 5 and this tresor refuse each other. The shared OIDC core can trust a CA bundle without the system's roots
+  (its spec 024); tresor does not use it: `CA_BUNDLE` is still trusted beside them. An extension that builds tresor in
+  together with duckdb-acl needs both on this tag.
 
 ## [0.3.1] - 2026-12-19
 
