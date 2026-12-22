@@ -451,6 +451,78 @@ DROP SECRET sp;
 statement ok
 DROP TABLE sent;
 
+# a node acting for acl's sessions: each session's token is exchanged with the SVID as the client's proof
+statement ok
+COPY (SELECT content FROM read_text('{TRESOR_TEST_KEYS}/svid-node.jwt')) TO '{TRESOR_TEST_KEYS}/svid-acting.jwt' (FORMAT CSV, HEADER false, QUOTE '');
+
+statement ok
+CREATE SECRET sp_acting (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting', FLOW 'federated',
+    CLIENT_ID 'spiffenode', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', ASSERTION_SOURCE 'spiffe',
+    ASSERTION_FILE '{TRESOR_TEST_KEYS}/svid-acting.jwt', SPIFFE_ID 'spiffe://tresor.test/node/spiffenode');
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS sa (INSECURE_HTTP true, SECRET sp_acting, ACT_FOR_SESSIONS true,
+    SESSION_GRANT_WAIT 5);
+
+query I
+SELECT acl_stub_open('sp-s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'sp-s1';
+
+query II
+SELECT subject, actor FROM sa.whoami();
+----
+alice	client:spiffenode
+
+statement ok
+SET acl_stub_session = '';
+
+# the file now holds another workload's SVID: the next session's exchange never sends it
+statement ok
+COPY (SELECT content FROM read_text('{TRESOR_TEST_KEYS}/svid-other.jwt')) TO '{TRESOR_TEST_KEYS}/svid-acting.jwt' (FORMAT CSV, HEADER false, QUOTE '');
+
+statement ok
+CREATE TABLE sent AS SELECT idp('assertions') AS n;
+
+query I
+SELECT acl_stub_open('sp-s2', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'sp-s2';
+
+statement error
+SELECT subject FROM sa.whoami();
+----
+is spiffe://tresor.test/node/other, not SPIFFE_ID spiffe://tresor.test/node/spiffenode - never sent
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT idp('assertions') = (SELECT n FROM sent);
+----
+true
+
+statement ok
+SELECT acl_stub_close('sp-s1', 'client');
+
+statement ok
+SELECT acl_stub_close('sp-s2', 'client');
+
+statement ok
+DETACH sa;
+
+statement ok
+DROP SECRET sp_acting;
+
+statement ok
+DROP TABLE sent;
+
 # --- renewal: a service's token re-minted from the secret's files, a rotated token file picked up ------------------
 
 # the expiring realm answers 401 after two uses of a token as first issued: every renewal is a new mint
