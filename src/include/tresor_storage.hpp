@@ -68,8 +68,10 @@ public:
 	//! A call through the grant waits here for a pending one, up to SESSION_GRANT_WAIT. A session a service's pool
 	//! acts in (specs/061) is marked acting, with acl's statement id: what it fetches is that statement's alone.
 	Caller CallerFor(optional_ptr<ClientContext> context, CallerPurpose purpose);
-	//! The service refused a caller's grant (401): the acl session gets nothing more.
-	void GrantRejected(const Caller &caller);
+	//! The service refused an acl session's `grant` (401): the grant that replaced it, or empty with `why` - the
+	//! session's views are dropped then.
+	string GrantRejected(const string &acl_session, const string &grant, optional_ptr<ClientContext> context,
+	                     string &why);
 
 	//! A fresh descriptor list (corp.secrets()); refreshes the caller's cache. Service secrets of type
 	//! tresor included - they are shown, never looked up.
@@ -164,8 +166,9 @@ private:
 	//! cannot be served.
 	shared_ptr<View> ViewOf(const Caller &caller);
 	//! The descriptors to decide with. The list is refreshed when stale; a failed refresh keeps the last
-	//! list authoritative and backs off. For a caller that fails closed (specs/061), no list - no view, the
-	//! service unreachable before anything was listed, the grant refused - throws instead of answering nothing.
+	//! list authoritative and backs off. For a caller that fails closed (specs/061, 064), no list - no view, the
+	//! service unreachable before anything was listed - throws instead of answering nothing.
+	//! A grant the service refuses while listing throws for any session.
 	vector<Descriptor> Snapshot(const Caller &caller, shared_ptr<View> &view_out);
 	//! Snapshot's answer when a caller that fails closed has no list: the reason, thrown (`cause`: the failure's own
 	//! words, when there is one).

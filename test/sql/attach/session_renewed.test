@@ -1,0 +1,413 @@
+# name: test/sql/attach/session_renewed.test
+# description: a session's renewed token (specs/064) - a new grant replaces the old one, an ended session comes back, and a session whose grant is over is told so
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require acl_stub
+
+require httpfs
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+SET tresor_audit_level = 'all';
+
+statement ok
+CALL enable_logging('tresor');
+
+statement ok
+CREATE SECRET etl_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+# a secret of the node's own, in duckdb's memory, for the path the service's node_lake covers: what a user's lookup
+# must never fall through to
+statement ok
+CREATE SECRET node_own (TYPE http, SCOPE 'https://traced.example', BEARER_TOKEN 'node');
+
+statement ok
+SELECT acl_stub_publisher('acl_stub (ACLC 2)');
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 6);
+
+statement ok
+SELECT acl_stub_audit_listen();
+
+# what the service counts, read as the node: grants made, revoked, alive
+statement ok
+CREATE MACRO service(what) AS TABLE SELECT regexp_extract(comment, what || ' (\d+)', 1)::INTEGER AS n FROM corp.secrets() WHERE name = 'stats';
+
+# --- the grant ends with the token: said, for a user's own session too ------------------------------------------
+
+statement ok
+SELECT acl_stub_open('s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 2);
+
+query I
+SELECT acl_stub_audit_last('session_grant');
+----
+ok||corp|s1|||||obtained|timed
+
+statement ok
+SET acl_stub_session = 's1';
+
+statement ok
+SET acl_stub_user_context = true;
+
+sleep 3 seconds
+
+statement error
+SELECT name FROM which_secret('https://traced.example/x', 'http');
+----
+corp: this acl session's delegation grant has expired - connect again
+
+query I
+SELECT acl_stub_audit_last('session_grant');
+----
+denied|no_grant|corp|s1|||||expired|untimed
+
+statement error
+SELECT * FROM corp.whoami();
+----
+has expired - connect again
+
+# a listing answers, without the service's
+query I
+SELECT count(*) FROM duckdb_secrets() WHERE storage = 'corp';
+----
+0
+
+# outside the user's context the session's lookups are the node's, as ever
+statement ok
+SET acl_stub_user_context = false;
+
+query I
+SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3');
+----
+1
+
+statement ok
+SET acl_stub_user_context = true;
+
+# --- the client brings a newer token: the session has its user's secrets again ------------------------------------
+
+query I
+SELECT acl_stub_renew('s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR alice
+
+query I
+SELECT acl_stub_audit_last('session_grant');
+----
+ok||corp|s1|||||renewed|timed
+
+# --- a renewal while the grant lives: the new one replaces it, the old one is revoked -----------------------------
+
+statement ok
+SET acl_stub_session = '';
+
+statement ok
+SET VARIABLE revoked = (SELECT n FROM service('revoked'));
+
+statement ok
+SELECT acl_stub_renew('s1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+query I
+SELECT n - getvariable('revoked') FROM service('revoked');
+----
+1
+
+statement ok
+SET acl_stub_session = 's1';
+
+query I
+SELECT subject FROM corp.whoami();
+----
+alice
+
+# one that gives no grant leaves the grant the session has
+statement ok
+SELECT acl_stub_audit_last('session_grant');
+
+statement ok
+SELECT acl_stub_renew('s1', 'node-token-dave', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+query I
+SELECT acl_stub_audit_last('session_grant');
+----
+error|other|corp|s1|||||failed|untimed
+
+query I
+SELECT subject FROM corp.whoami();
+----
+alice
+
+# --- a grant the service refuses while the newer one is on its way: the statement goes on with the newer ----------
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_revoke_grants?user=alice');
+----
+{"ok": true}
+
+statement ok
+SELECT acl_stub_renew('s1', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+query I
+SELECT subject FROM corp.whoami();
+----
+alice
+
+# refused with no newer one: the session gets nothing, until its client brings one
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_revoke_grants?user=alice');
+----
+{"ok": true}
+
+# the lookup that meets the refusal says so too: it never goes on to the node's own secret
+statement error
+SELECT name FROM which_secret('https://traced.example/x', 'http');
+----
+the service no longer accepts this acl session's delegation grant - connect again
+
+statement error
+SELECT name FROM which_secret('https://traced.example/x', 'http');
+----
+the service no longer accepts this acl session's delegation grant - connect again
+
+# a statement meanwhile waits for the newer grant, as at the open
+statement ok
+SELECT acl_stub_renew('s1', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR alice
+
+# --- a grant replaced while a statement runs with it: the statement goes on with the new one --------------------
+
+statement ok
+SET acl_stub_session = '';
+
+statement ok
+SELECT acl_stub_open('s2', 'node-token-gina', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+statement ok
+SET VARIABLE revoked = (SELECT n FROM service('revoked'));
+
+concurrentloop threadid 0 2
+
+onlyif threadid=0
+statement ok
+SET acl_stub_session = 's2';
+
+onlyif threadid=0
+query I
+SELECT subject FROM corp.whoami();
+----
+gina
+
+onlyif threadid=1
+sleep 1 seconds
+
+onlyif threadid=1
+statement ok
+SELECT acl_stub_renew('s2', 'node-token-gina', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+endloop
+
+query I
+SELECT n - getvariable('revoked') FROM service('revoked');
+----
+1
+
+# --- nothing is left behind: a close during a renewal, a renewal during the first exchange ----------------------
+
+statement ok
+SELECT acl_stub_close('s1', 'client');
+
+statement ok
+SELECT acl_stub_close('s2', 'client');
+
+statement ok
+SELECT acl_stub_open('s3', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+statement ok
+SET VARIABLE alive = (SELECT n FROM service('live'));
+
+statement ok
+SELECT acl_stub_renew('s3', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+statement ok
+SELECT acl_stub_close('s3', 'client');
+
+sleep 4 seconds
+
+query I
+SELECT n - getvariable('alive') FROM service('live');
+----
+-1
+
+# a newer token refused while the first one's exchange still runs: that one's grant is still waited for
+statement ok
+SELECT acl_stub_open('s5', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+statement ok
+SELECT acl_stub_renew('s5', 'node-token-dave', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+statement ok
+SET acl_stub_session = 's5';
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR alice
+
+statement ok
+SET acl_stub_session = '';
+
+statement ok
+SELECT acl_stub_close('s5', 'client');
+
+sleep 1 seconds
+
+# the first exchange still runs when the newer token's grant arrives: the newer one serves, the late one is revoked
+statement ok
+SELECT acl_stub_open('s4', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+sleep 1 seconds
+
+statement ok
+SELECT acl_stub_renew('s4', 'node-token-frank', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SET acl_stub_session = 's4';
+
+query I
+SELECT subject FROM corp.whoami();
+----
+frank
+
+sleep 4 seconds
+
+query I
+SELECT subject FROM corp.whoami();
+----
+frank
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT n - getvariable('alive') FROM service('live');
+----
+0
+
+# --- the newer grant does not come within SESSION_GRANT_WAIT: said so, not as a refusal ----------------------------
+
+statement ok
+SELECT acl_stub_close('s4', 'client');
+
+statement ok
+DETACH corp;
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 1);
+
+statement ok
+SELECT acl_stub_open('s6', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SET acl_stub_session = 's6';
+
+query I
+SELECT subject FROM corp.whoami();
+----
+alice
+
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_revoke_grants?user=alice');
+----
+{"ok": true}
+
+statement ok
+SELECT acl_stub_renew('s6', 'node-token-slow', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement error
+SELECT * FROM corp.whoami();
+----
+still pending (SESSION_GRANT_WAIT)
+
+sleep 3 seconds
+
+query I
+SELECT subject FROM corp.whoami();
+----
+alice
+
+# a write whose grant the service refuses is recorded as one, though its listing met the refusal first
+query I
+SELECT content FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_revoke_grants?user=alice');
+----
+{"ok": true}
+
+statement error
+CREATE PERSISTENT SECRET team_x IN corp (TYPE http, SCOPE 'https://team.example', BEARER_TOKEN 't');
+----
+no longer accepts this acl session's delegation grant - connect again
+
+query I
+SELECT acl_stub_audit_last('write');
+----
+denied|no_grant|corp|s6||||team_x||timed
+
+statement ok
+SET acl_stub_session = '';
+
+# --- a session opened before the catalog acted has no grant, renewed or not --------------------------------------
+
+statement ok
+SELECT acl_stub_renew('early', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SET acl_stub_session = 'early';
+
+statement error
+SELECT * FROM corp.whoami();
+----
+opened before this catalog acted for sessions
+
+query I
+SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3');
+----
+0
+
+statement ok
+SET acl_stub_session = '';
+
+statement ok
+DETACH corp;
+
+query I
+SELECT count(*) FROM duckdb_logs WHERE type = 'tresor' AND (message LIKE '%eyJ%' OR message LIKE '%node-token%' OR message LIKE '%dg-%');
+----
+0

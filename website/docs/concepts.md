@@ -138,7 +138,9 @@ When a user's acl session opens, tresor:
      object, or a reader granted `AS USER` (duckdb-acl spec 207). There the user's own secrets are served, as
      with their own login, never the node's (specs/059), and what the service makes for its caller is made for
      the user.
-4. revokes the grant when the session ends.
+4. makes a new grant when the session's client comes with a newer token (duckdb-acl spec 229: a Flight client sends its
+   renewed token), and revokes the old one. A statement running meanwhile goes on with the new grant;
+5. revokes the grant when the session ends.
 
 `corp.secrets()` therefore lists the user's own secrets in every statement of a session, while a lookup outside the
 user's context reads the node's. Every other lookup of a session's statement is the node's, as for any client
@@ -150,6 +152,11 @@ users, have no grant, yet read what acl lets them read.
 What goes through the grant never runs with the node's bare identity: it goes through the grant or not at all. If
 the grant is still pending, it waits up to `SESSION_GRANT_WAIT` seconds (10 by default). If the exchange or the
 grant failed, lookups in the user's context find nothing and explicit calls fail with the reason.
+
+A grant ends with the token it was made with. If no newer token came by then, or the service revoked the grant, every
+lookup in the user's context fails with "connect again", also for a path no secret covers. A client that renews its
+token gets its secrets back in the same session; one that cannot (the quack protocol has no such message) connects
+again.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -213,7 +220,7 @@ each computed value - once per statement, not per chunk or per file.
 
 tresor records what it did as events: logins and logouts, secret lookups and refreshes, writes, drops,
 annotations, grants and revocations, and on a duckdb-acl node each session's delegation grant
-(obtained, failed, revoked, rejected, expired). An event names:
+(obtained, renewed, failed, revoked, rejected, expired). An event names:
 - the service and the caller (on a session a service's pool acts in, the pool too);
 - the secret (never its material);
 - the outcome, and for a refusal a bounded reason code;

@@ -3,7 +3,8 @@
 //
 // A node attaches the service as itself (ACT_FOR_SESSIONS); for every acl session that opens, the
 // actor exchanges the session's token at the IdP for one meant for the service, trades it for a
-// delegation grant (specs/007), and revokes the grant when the session ends. A statement under the
+// delegation grant (specs/007), and revokes the grant when the session ends. When the session's client
+// comes with a newer token, a grant made with that one replaces it (specs/064). A statement under the
 // session then calls the service as the node WITH the grant: the service answers as the session's
 // user. Tokens live only until the grant arrives; grant ids never leave this object and the Caller.
 //===----------------------------------------------------------------------===//
@@ -72,7 +73,7 @@ string PrincipalName(const string &issuer, const string &subject);
 struct Caller {
 	shared_ptr<TresorSession> session; // null: the catalog is detached
 	string acl_session;                // the acl session's ops id; empty: the node itself
-	string grant;                      // the Delegation header's value, for an acl session
+	mutable string grant;              // the Delegation header's value, for an acl session (Call keeps a newer one)
 	string refused;                    // non-empty: this statement may not reach the service
 	string user;                       // the acl session's user (`subject:<issuer>|<sub>`), for the audit
 	//! specs/061: a session a service's pool acts in (acl's `principal.actor`) - the pool, for the audit
@@ -80,17 +81,20 @@ struct Caller {
 	string actor_session;
 	//! acl's id of the decided statement (ACLC 5): an acting session's views are the statement's, never another's
 	int64_t statement = 0;
-	string correlation_id;             // the statement's, as acl publishes it
-	string traceparent;                // the statement's W3C trace context (well-formed, or empty)
-	std::function<void()> rejected;    // the service refused the grant (401): the session gets nothing more
+	string correlation_id; // the statement's, as acl publishes it
+	string traceparent;    // the statement's W3C trace context (well-formed, or empty)
+	//! The service refused this grant (401). A newer one that replaced it meanwhile (specs/064), to call with; else
+	//! empty, with `why` (the grant is over, or the newer one did not come in time)
+	std::function<string(const string &refused_grant, string &why)> rejected;
 	std::function<bool()> interrupted; // the statement was interrupted (ends a wait for a login, specs/025)
 	//! An acl session's statement that uses the node's secrets (specs/056): outside acl's user context, or in a
 	//! catalog that does not act for sessions. It goes as the node; acl_session and user stay, for the audit.
 	bool as_node = false;
 	//! specs/061: the statement runs in a session a service's pool acts in (acl's `principal.actor` is set)
 	bool acting = false;
-	//! specs/061: the user's context of an acting session - a lookup that cannot be answered throws, never "no match"
-	//! (which would let duckdb fall through to another storage's secret)
+	//! The user's context of an acting session (specs/061), or of any session whose grant is over (specs/064): a
+	//! lookup that cannot be answered throws, never "no match" (which would let duckdb fall through to another
+	//! storage's secret, or read without one)
 	bool fail_closed = false;
 
 	bool IsNode() const {
@@ -104,7 +108,8 @@ struct Caller {
 		return session && refused.empty();
 	}
 	//! The call, with the grant for an acl session. Throws the reason when refused or detached, and when
-	//! the service refuses the grant (after marking it rejected).
+	//! the service refuses the grant (after marking it rejected). A grant replaced while the statement ran is
+	//! refused too: the call is made once more with the one that replaced it, which the caller keeps.
 	ServiceResponse Call(const string &method, const string &path, const string &body = "",
 	                     std::map<std::string, std::string> headers = {}) const;
 };
@@ -129,18 +134,21 @@ public:
 
 	//! The grant of an acl session; a pending one is waited for until SESSION_GRANT_WAIT after the session
 	//! opened (so a statement's many lookups share one wait), in slices that notice an interrupted query.
-	//! Empty, with `why`, when there is none to use.
-	string GrantFor(const string &acl_session, optional_ptr<ClientContext> context, string &why);
+	//! Empty, with `why`, when there is none to use; `over` when the session had one, and it ended.
+	string GrantFor(const string &acl_session, optional_ptr<ClientContext> context, string &why, bool &over);
 	//! Is this acl session one the actor serves now (not closed)?
 	bool Serves(const string &acl_session);
-	//! The service refused a session's grant (401): the session gets nothing from here on.
-	void Rejected(const string &acl_session);
+	//! The service refused `grant` (401). The session's newer grant, waited for while it is on its way; else empty:
+	//! with `why`, and the session gets nothing until its client brings a newer token (specs/064).
+	string Rejected(const string &acl_session, const string &grant, optional_ptr<ClientContext> context, string &why);
 	//! Called (outside the actor's lock) when a session is gone: the storage drops its caches.
 	void OnSessionGone(std::function<void(const string &)> callback);
 
 	// acl's observer calls, through a small adapter (tresor_actor.cpp)
 	void Opened(const string &acl_session, const SessionWho &who, const string &token_issuer, int64_t expires_at,
 	            const string &token);
+	//! The session's client came with a newer token of the same principal (specs/064).
+	void Renewed(const string &acl_session, const string &token_issuer, int64_t expires_at, const string &token);
 	void Closed(const string &acl_session);
 
 private:
@@ -148,9 +156,11 @@ private:
 	struct Entry {
 		State state = State::PENDING;
 		std::chrono::steady_clock::time_point wait_until; // a pending grant is waited for until then
-		bool closed = false; // closed while pending: the grant is revoked as soon as it arrives
 		string grant;
 		int64_t grant_expires_at = 0;
+		idx_t token = 0;       // the newest token announced: 1 at the open, then one more per renewal
+		idx_t grant_token = 0; // the token the grant was made with; stays when the grant is over. 0: never had one
+		idx_t exchanges = 0;   // queued or running: while there is one, a grant may still come
 		string why;
 		SessionWho who; // the session's user, and the pool acting in it (specs/061), for the audit
 	};
@@ -158,7 +168,8 @@ private:
 		bool revoke = false;
 		string acl_session;
 		SessionWho who;
-		string token; // exchange: the session's token (wiped when done); revoke: the grant
+		string token;     // exchange: the session's token (wiped when done); revoke: the grant
+		idx_t number = 0; // exchange: which of the session's tokens (Entry::token)
 		string issuer;
 		int64_t expires_at = 0;
 	};
@@ -166,9 +177,12 @@ private:
 	void Work();
 	void Exchange(Job &job);
 	void Revoke(Job &job);
-	//! The session's grant is not to be had (`detail`: failed, rejected), with the reason - audited.
-	void Fail(const string &acl_session, const string &why, const string &code = "other",
-	          const string &detail = "failed");
+	//! Under the lock: drop the session's exchanges not begun yet, their tokens wiped. How many.
+	idx_t DropQueued(const string &acl_session);
+	//! Under the lock: queue the revocation of a grant, taken from the entry.
+	void QueueRevoke(const string &acl_session, Entry &entry);
+	//! No grant from this exchange, with the reason - audited. The session keeps a grant it still has.
+	void Fail(const Job &job, const string &why, const string &code = "other");
 	//! A session_grant event (specs/011): what happened to an acl session's grant. Never the grant itself.
 	void Tell(const string &acl_session, const SessionWho &who, const string &detail, const string &outcome,
 	          const string &code, const string &reason, optional_ptr<ClientContext> context = nullptr,

@@ -28,6 +28,10 @@ constexpr idx_t WORKERS = 2;
 constexpr int64_t STOP_SECONDS = 10;      // DETACH revokes the grants still held within this
 constexpr int REVOKE_TIMEOUT_SECONDS = 5; // one revocation
 
+constexpr const char *GRANT_REJECTED =
+    "the service no longer accepts this acl session's delegation grant - connect again";
+constexpr const char *GRANT_EXPIRED = "this acl session's delegation grant has expired - connect again";
+
 int64_t NowSeconds() {
 	return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
 	    .count();
@@ -57,6 +61,11 @@ public:
 				who.actor_session = principal.actor.session;
 			}
 			live->Opened(info.session_id, who, info.token_issuer, info.expires_at, access_token);
+		}
+	}
+	void OnSessionRenewed(const acl::SessionOpenInfo &info, const string &access_token) override {
+		if (auto live = actor.lock()) {
+			live->Renewed(info.session_id, info.token_issuer, info.expires_at, access_token);
 		}
 	}
 	void OnSessionClose(const string &session_id, const string &reason) override {
@@ -101,16 +110,25 @@ ServiceResponse Caller::Call(const string &method, const string &path, const str
 	if (IsNode()) {
 		return session->Call(method, path, body, headers, 30, interrupted);
 	}
-	headers["Delegation"] = grant;
-	auto response = session->Call(method, path, body, headers, 30, interrupted);
-	if (response.status == 401) {
-		// the node's login was renewed and retried by the session: a 401 now is the grant, refused
-		if (rejected) {
-			rejected();
+	string why;
+	for (int round = 0; round < 2; round++) {
+		headers["Delegation"] = grant;
+		auto response = session->Call(method, path, body, headers, 30, interrupted);
+		if (response.status != 401) {
+			return response;
 		}
-		throw PermissionException("tresor: the service no longer accepts this acl session's delegation grant");
+		// the node's login was renewed and retried by the session: a 401 now is the grant, refused - for good, or
+		// because a newer one replaced it since this statement took it (specs/064)
+		auto newer = rejected ? rejected(grant, why) : string();
+		if (newer.empty()) {
+			break;
+		}
+		grant = newer; // for the caller's further calls too
 	}
-	return response;
+	if (interrupted && interrupted()) {
+		throw InterruptException(); // while waiting for the newer grant: nobody's refusal
+	}
+	throw PermissionException("tresor: %s", why.empty() ? GRANT_REJECTED : why);
 }
 
 TresorActor::TresorActor(shared_ptr<TresorSession> session_p, ActorOptions options_p)
@@ -227,15 +245,7 @@ void TresorActor::Stop() {
 			}
 		}
 		for (auto &entry : sessions) {
-			if (entry.second.state == State::READY) {
-				Job job;
-				job.revoke = true;
-				job.acl_session = entry.first;
-				job.who = entry.second.who;
-				job.token = entry.second.grant;
-				jobs.push_back(std::move(job));
-			}
-			Wipe(entry.second.grant);
+			QueueRevoke(entry.first, entry.second);
 		}
 		sessions.clear();
 		// a session's close already past the lock may still be telling the storage: let it finish
@@ -256,6 +266,19 @@ void TresorActor::OnSessionGone(std::function<void(const string &)> callback) {
 	gone = std::move(callback);
 }
 
+void TresorActor::QueueRevoke(const string &acl_session, Entry &entry) {
+	if (entry.grant.empty()) {
+		return;
+	}
+	Job job;
+	job.revoke = true;
+	job.acl_session = acl_session;
+	job.who = entry.who;
+	std::swap(job.token, entry.grant);
+	jobs.push_back(std::move(job));
+	queued.notify_one();
+}
+
 void TresorActor::Opened(const string &acl_session, const SessionWho &who, const string &token_issuer,
                          int64_t expires_at, const string &token) {
 	lock_guard<mutex> guard(lock);
@@ -265,7 +288,10 @@ void TresorActor::Opened(const string &acl_session, const SessionWho &who, const
 	auto &entry = sessions[acl_session];
 	entry.wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(options.grant_wait_seconds);
 	entry.who = who;
+	entry.token = 1;
+	entry.exchanges = 1;
 	Job job;
+	job.number = entry.token;
 	job.acl_session = acl_session;
 	job.who = who;
 	job.token = token; // the only copy, until the exchange is done
@@ -273,6 +299,50 @@ void TresorActor::Opened(const string &acl_session, const SessionWho &who, const
 	job.expires_at = expires_at;
 	jobs.push_back(std::move(job));
 	queued.notify_one();
+}
+
+void TresorActor::Renewed(const string &acl_session, const string &token_issuer, int64_t expires_at,
+                          const string &token) {
+	{
+		lock_guard<mutex> guard(lock);
+		auto found = sessions.find(acl_session);
+		if (stopping || found == sessions.end()) {
+			return; // opened before this catalog acted for sessions: it has no grant here, renewed or not
+		}
+		auto &entry = found->second;
+		// an older token still waiting for its exchange: this one is exchanged instead
+		entry.exchanges -= DropQueued(acl_session);
+		entry.exchanges++;
+		entry.token++;
+		entry.wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(options.grant_wait_seconds);
+		if (entry.state == State::FAILED) {
+			entry.state = State::PENDING; // a session whose grant ended, or never came: it waits as at the open
+		}
+		Job job;
+		job.number = entry.token;
+		job.acl_session = acl_session;
+		job.who = entry.who;
+		job.token = token;
+		job.issuer = token_issuer;
+		job.expires_at = expires_at;
+		jobs.push_back(std::move(job));
+		queued.notify_one();
+	}
+	changed.notify_all();
+}
+
+idx_t TresorActor::DropQueued(const string &acl_session) {
+	idx_t dropped = 0;
+	for (auto job = jobs.begin(); job != jobs.end();) {
+		if (!job->revoke && job->acl_session == acl_session) {
+			Wipe(job->token);
+			job = jobs.erase(job);
+			dropped++;
+		} else {
+			++job;
+		}
+	}
+	return dropped;
 }
 
 void TresorActor::Closed(const string &acl_session) {
@@ -283,34 +353,10 @@ void TresorActor::Closed(const string &acl_session) {
 		if (entry == sessions.end()) {
 			return; // opened before this ATTACH, or already gone
 		}
-		bool forget = true;
-		if (entry->second.state == State::PENDING) {
-			// still queued: dropped with its token; already being exchanged: revoked when the grant arrives
-			forget = false;
-			for (auto job = jobs.begin(); job != jobs.end(); ++job) {
-				if (!job->revoke && job->acl_session == acl_session) {
-					Wipe(job->token);
-					jobs.erase(job);
-					forget = true;
-					break;
-				}
-			}
-			if (!forget) {
-				entry->second.closed = true;
-			}
-		} else if (entry->second.state == State::READY && !stopping) {
-			Job job;
-			job.revoke = true;
-			job.acl_session = acl_session;
-			job.who = entry->second.who;
-			job.token = entry->second.grant;
-			jobs.push_back(std::move(job));
-			queued.notify_one();
-		}
-		if (forget) {
-			Wipe(entry->second.grant);
-			sessions.erase(entry);
-		}
+		// an exchange still queued goes with its token; one running finds the session gone, and revokes its grant
+		DropQueued(acl_session);
+		QueueRevoke(acl_session, entry->second);
+		sessions.erase(entry);
 		callback = gone;
 		if (callback) {
 			gone_running++;
@@ -330,37 +376,44 @@ void TresorActor::Closed(const string &acl_session) {
 
 bool TresorActor::Serves(const string &acl_session) {
 	lock_guard<mutex> guard(lock);
-	auto entry = sessions.find(acl_session);
-	return entry != sessions.end() && !entry->second.closed;
+	return sessions.count(acl_session) > 0;
 }
 
-string TresorActor::GrantFor(const string &acl_session, optional_ptr<ClientContext> context, string &why) {
+string TresorActor::GrantFor(const string &acl_session, optional_ptr<ClientContext> context, string &why, bool &over) {
 	unique_lock<mutex> guard(lock);
+	over = false;
 	while (true) {
 		auto entry = sessions.find(acl_session);
-		if (entry == sessions.end() || entry->second.closed) {
+		if (entry == sessions.end()) {
 			why = "this acl session has no delegation grant here (it opened before this catalog acted for sessions, or "
 			      "is over)";
 			return string();
 		}
+		over = entry->second.grant_token > 0;
 		if (entry->second.state == State::FAILED) {
 			why = entry->second.why;
 			return string();
 		}
 		if (entry->second.state == State::READY) {
 			if (entry->second.grant_expires_at != 0 && entry->second.grant_expires_at <= NowSeconds()) {
-				entry->second.state = State::FAILED;
-				entry->second.why = "this acl session's delegation grant has expired";
 				Wipe(entry->second.grant);
+				if (entry->second.exchanges > 0) {
+					entry->second.state = State::PENDING; // the newer token's grant is on its way
+					continue;
+				}
+				entry->second.state = State::FAILED;
+				entry->second.why = GRANT_EXPIRED;
 				why = entry->second.why;
 				auto who = entry->second.who;
 				guard.unlock();
 				Tell(acl_session, who, "expired", "denied", "no_grant", why, context);
 				return string();
 			}
+			over = false;
 			return entry->second.grant;
 		}
-		// pending: until SESSION_GRANT_WAIT after the open, in short slices - an interrupted query stops waiting
+		// pending: until SESSION_GRANT_WAIT after the open or the renewal, in short slices - an interrupted query stops
+		// waiting
 		auto now = std::chrono::steady_clock::now();
 		if (now >= entry->second.wait_until) {
 			why = "this acl session's delegation grant is still pending (SESSION_GRANT_WAIT)";
@@ -375,9 +428,37 @@ string TresorActor::GrantFor(const string &acl_session, optional_ptr<ClientConte
 	}
 }
 
-void TresorActor::Rejected(const string &acl_session) {
-	Fail(acl_session, "the service no longer accepts this acl session's delegation grant", "unauthenticated",
-	     "rejected");
+string TresorActor::Rejected(const string &acl_session, const string &grant, optional_ptr<ClientContext> context,
+                             string &why) {
+	SessionWho who;
+	bool ended = false;
+	{
+		lock_guard<mutex> guard(lock);
+		auto found = sessions.find(acl_session);
+		if (found == sessions.end()) {
+			return string();
+		}
+		auto &entry = found->second;
+		if (entry.state == State::READY && entry.grant == grant) {
+			Wipe(entry.grant);
+			if (entry.exchanges > 0) {
+				entry.state = State::PENDING; // the newer token's grant is on its way
+			} else {
+				entry.state = State::FAILED;
+				entry.why = GRANT_REJECTED;
+				who = entry.who;
+				ended = true;
+			}
+		}
+	}
+	changed.notify_all();
+	if (ended) {
+		why = GRANT_REJECTED;
+		Tell(acl_session, who, "rejected", "denied", "unauthenticated", GRANT_REJECTED, context);
+		return string();
+	}
+	bool over;
+	return GrantFor(acl_session, context, why, over);
 }
 
 void TresorActor::Tell(const string &acl_session, const SessionWho &who, const string &detail, const string &outcome,
@@ -401,25 +482,25 @@ void TresorActor::Tell(const string &acl_session, const SessionWho &who, const s
 	}
 }
 
-void TresorActor::Fail(const string &acl_session, const string &why, const string &code, const string &detail) {
-	SessionWho who;
+void TresorActor::Fail(const Job &job, const string &why, const string &code) {
 	{
 		lock_guard<mutex> guard(lock);
-		auto entry = sessions.find(acl_session);
-		if (entry == sessions.end()) {
+		if (stopping) {
 			return;
 		}
-		who = entry->second.who;
-		Wipe(entry->second.grant);
-		if (entry->second.closed) {
-			sessions.erase(entry); // closed while pending: nothing left to remember
-		} else {
-			entry->second.state = State::FAILED;
-			entry->second.why = why;
+		auto found = sessions.find(job.acl_session);
+		if (found != sessions.end()) {
+			auto &entry = found->second;
+			entry.exchanges--;
+			// while another of the session's exchanges is under way its grant is still waited for
+			if (entry.state == State::PENDING && entry.exchanges == 0) {
+				entry.state = State::FAILED;
+				entry.why = why;
+			}
 		}
 	}
 	changed.notify_all();
-	Tell(acl_session, who, detail, detail == "rejected" ? "denied" : "error", code, OwnWords(why));
+	Tell(job.acl_session, job.who, "failed", "error", code, OwnWords(why));
 }
 
 bool TresorActor::RevokeAllowed() {
@@ -448,8 +529,7 @@ void TresorActor::Work() {
 		} catch (std::exception &) {
 			// a failed exchange is recorded (its reason names the step, never a token)
 			if (!job.revoke) {
-				Fail(job.acl_session, "the delegation grant could not be obtained (the service or the IdP failed)",
-				     "transport");
+				Fail(job, "the delegation grant could not be obtained (the service or the IdP failed)", "transport");
 			}
 		}
 		Wipe(job.token);
@@ -463,8 +543,8 @@ void TresorActor::Exchange(Job &job) {
 	// goes only to a service this node logs in to through that same IdP
 	if (StripSlash(job.issuer) != StripSlash(session->Info().issuer)) {
 		Wipe(job.token);
-		Fail(job.acl_session, "this acl session's token is from another issuer than " + session->Info().host +
-		                          "'s login - " + (as_is ? "not sent" : "it cannot be exchanged here"));
+		Fail(job, "this acl session's token is from another issuer than " + session->Info().host + "'s login - " +
+		              (as_is ? "not sent" : "it cannot be exchanged here"));
 		return;
 	}
 	string subject_token;
@@ -474,8 +554,7 @@ void TresorActor::Exchange(Job &job) {
 		auto exchanged = session->ExchangeForService(job.token, options.exchange, options.scope, options.audience);
 		if (!exchanged.Ok()) {
 			Wipe(job.token);
-			Fail(job.acl_session,
-			     "the identity provider refused to exchange this acl session's token: " + exchanged.error);
+			Fail(job, "the identity provider refused to exchange this acl session's token: " + exchanged.error);
 			return;
 		}
 		std::swap(subject_token, exchanged.access_token);
@@ -489,10 +568,9 @@ void TresorActor::Exchange(Job &job) {
 		bool named = std::find(audiences.begin(), audiences.end(), options.audience) != audiences.end();
 		if (!named && (is_jwt || as_is)) {
 			Wipe(subject_token);
-			Fail(job.acl_session,
-			     as_is ? "this acl session's token does not name the audience " + options.audience + " - not sent"
-			           : "the identity provider exchanged this acl session's token for one not meant for " +
-			                 options.audience + " - not sent");
+			Fail(job, as_is ? "this acl session's token does not name the audience " + options.audience + " - not sent"
+			                : "the identity provider exchanged this acl session's token for one not meant for " +
+			                      options.audience + " - not sent");
 			return;
 		}
 	}
@@ -516,7 +594,7 @@ void TresorActor::Exchange(Job &job) {
 	}
 	Wipe(subject_token);
 	if (response.status != 201 && response.status != 200) {
-		Fail(job.acl_session,
+		Fail(job,
 		     "the service refused a delegation grant for this acl session: " +
 		         DescribeProblem(response.status, response.body),
 		     ReasonCode(response));
@@ -543,32 +621,35 @@ void TresorActor::Exchange(Job &job) {
 	}
 	Wipe(response.body);
 	if (grant.empty()) {
-		Fail(job.acl_session, "the service answered the delegation grant without an id");
+		Fail(job, "the service answered the delegation grant without an id");
 		return;
 	}
-	bool revoke_now = false;
+	bool kept = false;
 	{
 		lock_guard<mutex> guard(lock);
-		auto entry = sessions.find(job.acl_session);
-		if (entry == sessions.end() || entry->second.closed || stopping) {
-			// the session ended while the grant was on its way: it is revoked, never used
-			revoke_now = true;
-			if (entry != sessions.end()) {
-				sessions.erase(entry);
-			}
-		} else {
-			entry->second.state = State::READY;
-			entry->second.grant = grant;
-			entry->second.grant_expires_at = grant_expires_at;
+		auto found = sessions.find(job.acl_session);
+		if (found != sessions.end()) {
+			found->second.exchanges--;
+		}
+		// the session ended while the grant was on its way, or it holds a newer token's: revoked, never used
+		if (!stopping && found != sessions.end() &&
+		    (found->second.state != State::READY || found->second.grant_token < job.number)) {
+			auto &entry = found->second;
+			QueueRevoke(job.acl_session, entry); // the one it replaces
+			entry.state = State::READY;
+			entry.grant = grant;
+			entry.grant_expires_at = grant_expires_at;
+			entry.grant_token = job.number;
+			kept = true;
 		}
 	}
 	changed.notify_all();
-	if (!revoke_now) {
+	if (kept) {
 		auto took =
 		    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
-		Tell(job.acl_session, job.who, "obtained", "ok", string(), string(), nullptr, took);
-	}
-	if (revoke_now) {
+		Tell(job.acl_session, job.who, job.number > 1 ? "renewed" : "obtained", "ok", string(), string(), nullptr,
+		     took);
+	} else {
 		Job revoke;
 		revoke.revoke = true;
 		revoke.acl_session = job.acl_session;

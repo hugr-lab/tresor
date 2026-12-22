@@ -15,8 +15,16 @@ All notable changes to tresor are documented here. The format follows
   required: a token that does not name it, or is of another issuer, is not sent. A `managed_identity` login can act
   this way too. The protocol's subject token may be for the servers that act for people.
 
+- **A session's renewed token** (specs/064, duckdb-acl spec 229): when an acl session's client comes with a newer token,
+  a node acting for sessions makes a new delegation grant with it and revokes the old one, so a user's secrets last as
+  long as the session. A session whose grant had ended gets them back. The audit's `session_grant` has the detail
+  `renewed`. Needs duckdb-acl with the `acl_connection` contract 6.
+
 ### Changed
 
+- **A session whose grant is over is told so** (specs/064): in the user's context every lookup fails with "connect
+  again" once the grant expired or the service refused it. It was "no match", and DuckDB went on to another storage's
+  secret or read without one.
 - A service that answers 401 to a session's token when a grant is asked for (specs/063): the session's calls and the
   audit give the service's reason (`unauthenticated`), not a general failure (`transport`). A token the service quotes
   is redacted.
