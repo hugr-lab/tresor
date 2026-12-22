@@ -2,9 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hugr-lab/tresor/server/internal/testidp"
 )
 
 // grantFor exchanges `user`'s token for a grant held by the actor `actorToken`; the id, or "" on refusal.
@@ -181,6 +184,16 @@ func TestExchangeRefusals(t *testing.T) {
 	}
 }
 
+// rolesOf is a whoami answer's roles.
+func rolesOf(t *testing.T, r reply) []string {
+	t.Helper()
+	var body struct{ Roles []string }
+	if err := json.Unmarshal([]byte(r.body), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Roles
+}
+
 // A service that opens a session on a node is a subject as a person is (specs/065): its own grants, never the
 // node's, and management where it is an administrator and the node may pass it.
 func TestServiceSubject(t *testing.T) {
@@ -209,6 +222,13 @@ func TestServiceSubject(t *testing.T) {
 	}
 	if r := f.do("PUT", "/v1/secrets/by_job", node, body, "Delegation", grant); r.status != 403 {
 		t.Fatalf("a write for a service that is no administrator: %d", r.status)
+	}
+	// exchanged by the node with client_id kept (a Keycloak client setting): azp is the node, the service is not
+	kept := f.idp.Token(t, testidp.Claims{"sub": "sa-job", "aud": "duckdb-secrets", "azp": "node", "client_id": "job"})
+	grant, _ = f.grantFor(node, kept)
+	if r := f.do("GET", "/v1/whoami", node, "", "Delegation", grant); r.status != 200 ||
+		!strings.Contains(string(r.body), `"client:job"`) || slices.Contains(rolesOf(t, r), "client:node") {
+		t.Fatalf("a service whose exchanged token names the node in azp: %d %s", r.status, r.body)
 	}
 	adminNode := f.idp.Service(t, "duckdb-secrets", "admin-node")
 	for actor, want := range map[string]int{node: 403, adminNode: 201} {

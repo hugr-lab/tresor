@@ -200,7 +200,8 @@ tokens. For every session it trades the user's token for one meant for the servi
   `this acl session's token is from another issuer than <host>'s login`.
 - Only a user's token (delegated, with `scp`) can be exchanged; an application's cannot. A session an application
   opens gets its grant where the node sends the session's token as it is (`EXCHANGE 'none'`,
-  [Reference](./reference.md)) to a service that takes tokens for the nodes.
+  [Reference](./reference.md)) to a service that takes tokens for the nodes. That token's roles are app roles of the
+  **node's** API: assign the application one there, and grant `use` to it.
 - Instead of admin consent, the node's manifest can list the client people use in
   `knownClientApplications`: users then consent to both in one prompt.
 - **Conditional Access.** Policies on `duckdb-secrets` (MFA, a compliant device) that the user's

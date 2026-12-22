@@ -166,6 +166,10 @@ func (idp *IdP) token(w http.ResponseWriter, r *http.Request) {
 		claims = Claims{"sub": payload["sub"], "aud": aud, "azp": ExchangeClient,
 			"realm_access": payload["realm_access"]}
 		withRefresh = r.PostForm.Get("requested_token_type") == "urn:ietf:params:oauth:token-type:refresh_token"
+		if payload["client_id"] != nil && withRefresh { // as Keycloak: a service has no session to refresh
+			deny("invalid_request", "Refresh token not valid as requested_token_type because creating a new session is needed")
+			return
+		}
 		idp.Exchanges++
 	case "refresh_token":
 		stored, ok := idp.refreshes[r.PostForm.Get("refresh_token")]

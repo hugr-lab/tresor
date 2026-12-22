@@ -164,9 +164,9 @@ statement ok
 SET acl_stub_session = 'kc-3';
 
 query III
-SELECT list_contains(roles, 'role:analysts'), list_contains(roles, 'client:acl-node'), actor FROM node.whoami();
+SELECT name, list_contains(roles, 'client:acl-node'), actor FROM node.whoami();
 ----
-true	false	client:acl-node
+service-account-acl-job	false	client:acl-node
 
 statement ok
 SET acl_stub_user_context = true;

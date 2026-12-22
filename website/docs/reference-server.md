@@ -65,7 +65,7 @@ issuers:
     # audience_parameter: true           # Auth0: clients send audience=<audience> (tresor specs/013)
     roles_claim: realm_access.roles      # Keycloak; Entra/Okta: roles
     groups_claim: groups
-    service: {claim: client_id}          # what marks a client-credentials token (see below)
+    service: {claim: client_id, client_claim: client_id}   # what marks a client-credentials token (see below)
 policy:
   admins: [role:secrets_admin, client:etl]   # the only principals that manage secrets and grant use
   actors:                                    # servers that may act for users
@@ -94,8 +94,8 @@ No credentials mode is involved: the page sends a bearer token, never a cookie.
   equals `equals` when that is set. The service then also gets `client:<name>`, taken from
   `client_claim` (default `azp`). No claim marks a service by convention. RFC 9068 puts `client_id`
   into every access token, a person's included. Without a rule, every caller is a person.
-  - Keycloak: `{claim: client_id}`. The `service_account` scope sets it on client-credentials
-    tokens only.
+  - Keycloak: `{claim: client_id, client_claim: client_id}`. The `service_account` scope sets it on
+    client-credentials tokens only. Not `azp`: a token a node exchanged has the node there.
   - Entra: `{claim: idtyp, equals: app}`.
 - **Verbs on a secret** (tresor specs/009). `use` comes only from a grant to one of the caller's
   roles or groups; grants name `role:` or `group:` principals, with `use` only. Admins
@@ -110,8 +110,11 @@ No credentials mode is involved: the page sends a bearer token, never a cookie.
 ## Delegation
 
 - **Actors.** A server listed in `policy.actors`, optionally pinned to the issuer of its token,
-  exchanges the token of a session's user, a person or a service, for a grant (tresor specs/065). The grant lives in memory only (8 h at most, and at most
-  100 000 grants), is bound to that server, and is never logged.
+  exchanges the token of a session's user, a person or a service, for a grant (tresor specs/065). The
+  grant lives in memory only (8 h at most, and at most 100 000 grants), is bound to that server, and is
+  never logged.
+- **A service is known by its roles there.** Keycloak drops `client_id` when a node exchanges a service's
+  token, so a service that is an administrator by `client:` is none through a node: name it by a role.
 - **Revocation.** Admins revoke by actor or subject (`DELETE /v1/delegations?actor=…`), and users
   revoke their own grants.
 - **Under a grant:**
@@ -193,7 +196,8 @@ its own client), and serves it as a dynamic secret:
 - **under a delegation grant**, the grant's **user** gets a token, never the server. At the grant's
   exchange the service exchanges the user's token for each audience the user may use through
   the server, with a refresh token kept with the grant in memory, and renews from it while the user's IdP session
-  lives.
+  lives. Keycloak gives a service's token no refresh token: a service's is minted again from the user's
+  token, until that one expires, then `403 mint_refused`.
 
 - **Failures:** a lasting refusal is `403 mint_refused`, an outage `503`.
 - **An outage at the grant's exchange** does not spoil the session. The grant keeps the user's
