@@ -6,7 +6,7 @@
 #
 #   scripts/ci/acl_checkout.sh <dir>
 set -euo pipefail
-ACL_COMMIT=11c40cf956474600be3c42a731e718f03558621f # duckdb-acl #411 (spec 229), ext-common v0.22.0 (ACLC 6)
+ACL_COMMIT=e6b2ff5fef96b654283019972845f516a5e54a71 # duckdb-acl #411 (spec 229), ext-common v0.22.0 (ACLC 6)
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 dest="${1:?usage: acl_checkout.sh <dir>}"
 
