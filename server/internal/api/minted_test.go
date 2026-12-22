@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hugr-lab/tresor/server/internal/testidp"
 )
 
 const mintedSecret = `{"type":"http","provider":"token_exchange","scope":["https://echo.example"],
@@ -105,6 +107,32 @@ func TestMintedUserOnlyUnderGrant(t *testing.T) {
 	f.srv.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
 	if r := f.do("GET", "/v1/secrets/hers", node, "", "Delegation", g); r.status != 200 ||
 		claimsOf(t, r.json(t)["params"].(map[string]any)["bearer_token"].(string))["sub"] != "alice-id" {
+		t.Fatalf("after the subject token: %d %s", r.status, r.body)
+	}
+}
+
+// a service's grant (specs/065): the IdP gives no refresh token for it, so its token is minted without one, and again
+// while the subject token lives
+func TestMintedForServiceUnderGrant(t *testing.T) {
+	f := newFixture(t, "")
+	node := f.idp.Service(t, "duckdb-secrets", "node", "nodes")
+	job := f.idp.Token(t, testidp.Claims{"sub": "sa-job", "aud": "duckdb-secrets", "azp": "job", "client_id": "job",
+		"exp": time.Now().Add(8 * time.Minute).Unix(), "realm_access": map[string]any{"roles": []any{"analysts"}}})
+	f.do("PUT", "/v1/secrets/echo", f.admin, mintedSecret)
+	f.do("PUT", "/v1/secrets/echo/grants/a", f.admin, `{"principal":"role:analysts","verbs":["use"]}`)
+	g, r := f.grantFor(node, job)
+	if g == "" || f.idp.Exchanges != 1 {
+		t.Fatalf("exchange: %d %s (%d minted)", r.status, r.body, f.idp.Exchanges)
+	}
+	for i, after := range []time.Duration{0, 6 * time.Minute} {
+		f.srv.now = func() time.Time { return time.Now().Add(after) }
+		bearer, _, r := f.mintedMaterial(node, "Delegation", g)
+		if bearer == "" || claimsOf(t, bearer)["sub"] != "sa-job" || f.idp.Exchanges != i+1 {
+			t.Fatalf("after %v: %d %s (%d minted)", after, r.status, r.body, f.idp.Exchanges)
+		}
+	}
+	f.srv.now = func() time.Time { return time.Now().Add(12 * time.Minute) }
+	if _, _, r := f.mintedMaterial(node, "Delegation", g); r.status != 403 || r.problemType(t) != "mint_refused" {
 		t.Fatalf("after the subject token: %d %s", r.status, r.body)
 	}
 }

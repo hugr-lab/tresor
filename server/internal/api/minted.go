@@ -217,7 +217,7 @@ func (s *Server) mintAtGrant(ctx context.Context, gr *grant, subject string, act
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			token, err := client.Exchange(ctx, subject, target[0], target[1], true)
+			token, err := exchangeForGrant(ctx, client, subject, target[0], target[1])
 			if err == nil {
 				err = s.checkMinted(token, target[0])
 			}
@@ -236,6 +236,16 @@ func (s *Server) mintAtGrant(ctx context.Context, gr *grant, subject string, act
 		}()
 	}
 	wg.Wait()
+}
+
+// exchangeForGrant asks for a refresh token too, and goes without where the IdP issues none: Keycloak refuses one for
+// a service, which has no session there (specs/065). Such a token is minted again while the subject token lives.
+func exchangeForGrant(ctx context.Context, client *mint.Client, subject, audience, scope string) (*mint.Token, error) {
+	token, err := client.Exchange(ctx, subject, audience, scope, true)
+	if mint.IsUnsupported(err) {
+		return client.Exchange(ctx, subject, audience, scope, false)
+	}
+	return token, err
 }
 
 // isRefusal: the IdP answered no (a lasting refusal), as opposed to not answering (an outage).
@@ -342,7 +352,7 @@ func (s *Server) mintedForGrant(r *http.Request, gr *grant, key, audience, scope
 	if subject == "" {
 		return nil, refusedMint("the grant's user token has expired: a new session mints it")
 	}
-	token, err := client.Exchange(ctx, subject, audience, scope, true)
+	token, err := exchangeForGrant(ctx, client, subject, audience, scope)
 	if err == nil {
 		err = s.checkMinted(token, audience)
 	}

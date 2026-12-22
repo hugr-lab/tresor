@@ -701,9 +701,10 @@ body:
 
 → `201 {"id": "…", "subject": "…", "actor": "client:acl-node-prod", "expires_at": "…"}`
 
-- **The subject token** is a person's access token for this service, or for the servers that act for
-  people when the service is configured to take it (not a service's, and never the actor's own),
-  verified like any bearer token. A token for those servers is taken here only: it is never a login
+- **The subject token** is the access token of a person or a service, for this service, or for the
+  servers that act for people when the service is configured to take it (never the actor's own),
+  verified like any bearer token. "User" here means that subject: a service (an ETL job) that opens a
+  session gets a grant as a person does. A token for those servers is taken here only: it is never a login
   to the service. A service not configured for its audience answers `401`. The user's principals are
   taken at the exchange; a new exchange picks up changed roles. The user hands the token to the server
   for exactly this exchange. The server forwards it to the service, and must keep it no longer.

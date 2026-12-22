@@ -61,7 +61,7 @@ issuers:
     scopes: [openid, duckdb-secrets]
     human_flows: [authorization_code]
     roles_claim: realm_access.roles
-    service: {claim: client_id}` + exchange + `
+    service: {claim: client_id, client_claim: client_id}` + exchange + `
 policy:
   admins: [role:secrets_admin, client:etl]
   actors:

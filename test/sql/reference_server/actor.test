@@ -11,6 +11,8 @@ require-env TRESOR_KC_DOOR_TOKEN
 
 require-env TRESOR_KC_DOOR_TOKEN_ADMIN
 
+require-env TRESOR_KC_DOOR_TOKEN_SERVICE
+
 require acl_stub
 
 statement ok
@@ -149,6 +151,44 @@ SET acl_stub_session = '';
 
 query I
 SELECT acl_stub_close('kc-2', 'client');
+----
+1
+
+# a service's session (specs/065): its token exchanged at Keycloak, a grant of its own, and its own role's secrets
+query I
+SELECT acl_stub_open('kc-3', '{TRESOR_KC_DOOR_TOKEN_SERVICE}', '{TRESOR_KC_ISSUER}', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'kc-3';
+
+query III
+SELECT name, list_contains(roles, 'client:acl-node'), actor FROM node.whoami();
+----
+service-account-acl-job	false	client:acl-node
+
+statement ok
+SET acl_stub_user_context = true;
+
+query II
+SELECT name, storage FROM which_secret('https://kc-node-lake.example/x', 'http');
+----
+kc_alice_lake	node
+
+query I
+SELECT count(*) FROM node.secrets() WHERE name = 'kc_node_lake';
+----
+0
+
+statement ok
+SET acl_stub_user_context = false;
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT acl_stub_close('kc-3', 'client');
 ----
 1
 

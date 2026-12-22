@@ -127,7 +127,7 @@ CALL corp.act_for_sessions();   -- the options below, in lowercase: exchange := 
 - It is refused under an acl session.
 - A session opened before it gets no grant: it ends, and the next one does.
 
-When a user's acl session opens, tresor:
+When a user's acl session opens (a person's, or a service's such as an ETL job), tresor:
 1. exchanges the session's token at the identity provider for one meant for the service (not with `EXCHANGE 'none'`);
 2. trades that token for a delegation grant;
 3. uses the grant for what the session's statements do in the user's name:

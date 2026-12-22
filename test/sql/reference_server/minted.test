@@ -11,6 +11,8 @@ require-env TRESOR_KC_ISSUER
 
 require-env TRESOR_KC_DOOR_TOKEN
 
+require-env TRESOR_KC_DOOR_TOKEN_SERVICE
+
 require-env TRESOR_KC_ECHO
 
 require acl_stub
@@ -72,6 +74,32 @@ SET acl_stub_session = '';
 
 statement ok
 SELECT acl_stub_close('m-1', 'client');
+
+# a service's session (specs/065): minted for the service, though Keycloak gives it no refresh token
+query I
+SELECT acl_stub_open('m-2', '{TRESOR_KC_DOOR_TOKEN_SERVICE}', '{TRESOR_KC_ISSUER}', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm-2';
+
+statement ok
+SET acl_stub_user_context = true;
+
+query I
+SELECT trim(content) FROM read_text('http://{TRESOR_KC_ECHO}/who');
+----
+aud=echo-api user=service-account-acl-job
+
+statement ok
+SET acl_stub_user_context = false;
+
+statement ok
+SET acl_stub_session = '';
+
+statement ok
+SELECT acl_stub_close('m-2', 'client');
 
 statement ok
 DETACH node;

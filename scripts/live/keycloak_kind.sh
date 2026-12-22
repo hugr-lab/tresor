@@ -54,7 +54,7 @@ issuers:
     audience: duckdb-secrets
     service_flows: [federated]
     roles_claim: realm_access.roles
-    service: {claim: client_id}
+    service: {claim: client_id, client_claim: client_id}
 policy:
   admins: [role:secrets_admin]
 YAML
