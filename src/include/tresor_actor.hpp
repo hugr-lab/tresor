@@ -37,18 +37,19 @@ void Wipe(string &text);
 
 //! How the actor exchanges and waits (the ATTACH options).
 struct ActorOptions {
-	bool on_behalf_of = false; // EXCHANGE 'on_behalf_of' (Entra); else RFC 8693
-	string scope;              // EXCHANGE_SCOPE
-	string audience;           // the audience an exchanged token must carry (RFC 8693; pinned at ATTACH)
+	ExchangeKind exchange = ExchangeKind::TOKEN_EXCHANGE;
+	string scope;    // EXCHANGE_SCOPE
+	string audience; // the audience a token sent to the service must carry (pinned at ATTACH; not On-Behalf-Of's)
 	int64_t grant_wait_seconds = DEFAULT_GRANT_WAIT_SECONDS;
 	string service;              // the attached catalog's name, for the audit
 	weak_ptr<TresorAudit> audit; // the instance's (specs/011)
 };
 
 //! Acting for duckdb-acl's sessions as this login (specs/008, 015), checked the same at ATTACH's
-//! ACT_FOR_SESSIONS and at act_for_sessions(): a client at the IdP, and an exchange audience the node pins
-//! (never the service's alone). Throws when this login cannot act. `service` is the catalog's name.
-ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const string &scope,
+//! ACT_FOR_SESSIONS and at act_for_sessions(): a client at the IdP (or a managed identity with EXCHANGE 'none',
+//! specs/063), and an exchange audience the node pins (never the service's alone). Throws when this login cannot act.
+//! `service` is the catalog's name.
+ActorOptions ActingOptions(TresorSession &session, ExchangeKind exchange, const string &scope,
                            const string &exchange_audience, int64_t grant_wait_seconds, const string &service);
 
 //! What a call for a statement does (specs/056): USE serves a secret's material to the statement (a lookup, a

@@ -5,6 +5,7 @@
 #include "acl_connection.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
@@ -120,20 +121,19 @@ TresorActor::~TresorActor() {
 	Stop();
 }
 
-ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const string &scope,
+ActorOptions ActingOptions(TresorSession &session, ExchangeKind exchange, const string &scope,
                            const string &exchange_audience, int64_t grant_wait_seconds, const string &service) {
 	auto &info = session.Info();
-	// the exchange is made as the node's own client: a client_credentials or federated login has one
-	if (session.Flow() != LoginFlow::CLIENT_CREDENTIALS && session.Flow() != LoginFlow::FEDERATED) {
+	// the exchange is made as the node's own client: a client_credentials or federated login has one. EXCHANGE 'none'
+	// makes none, so a managed identity acts too (specs/063)
+	if (session.Flow() != LoginFlow::CLIENT_CREDENTIALS && session.Flow() != LoginFlow::FEDERATED &&
+	    !(exchange == ExchangeKind::NONE && session.Flow() == LoginFlow::MANAGED_IDENTITY)) {
 		throw InvalidInputException("tresor: acting for duckdb-acl sessions needs a service login - a SECRET of flow "
 		                            "client_credentials or federated (a managed identity is no client at the "
 		                            "identity provider: use FLOW 'federated' with ASSERTION_SOURCE "
-		                            "'azure_managed_identity')");
+		                            "'azure_managed_identity', or EXCHANGE 'none')");
 	}
-	if (on_behalf_of && scope.empty()) {
-		throw InvalidInputException("tresor: EXCHANGE 'on_behalf_of' needs EXCHANGE_SCOPE (the service's "
-		                            "api://.../.default)");
-	}
+	CheckExchange(exchange, scope, exchange_audience);
 	if (info.audience_parameter && exchange_audience.empty()) {
 		// the node's own token's audience was the discovery's choice (it was asked for): it proves nothing about
 		// where users' tokens may go - the node pins that itself
@@ -142,7 +142,7 @@ ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const stri
 		                            info.host);
 	}
 	ActorOptions options;
-	options.on_behalf_of = on_behalf_of;
+	options.exchange = exchange;
 	options.scope = scope;
 	options.grant_wait_seconds = grant_wait_seconds;
 	options.service = service;
@@ -151,7 +151,7 @@ ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const stri
 	// login, is meant for it too. A service (or whoever alters its discovery) never picks where tokens go
 	if (!exchange_audience.empty()) {
 		options.audience = exchange_audience;
-	} else if (!info.audience.empty() && !on_behalf_of) {
+	} else if (!info.audience.empty() && exchange != ExchangeKind::ON_BEHALF_OF) {
 		bool is_jwt = false;
 		auto own = session.OwnAudiences(is_jwt);
 		if (std::find(own.begin(), own.end(), info.audience) == own.end()) {
@@ -162,7 +162,7 @@ ActorOptions ActingOptions(TresorSession &session, bool on_behalf_of, const stri
 		}
 		options.audience = info.audience;
 	}
-	if (on_behalf_of) {
+	if (exchange == ExchangeKind::ON_BEHALF_OF) {
 		options.audience.clear(); // On-Behalf-Of targets its scope
 	}
 	if (options.audience.empty() && options.scope.empty()) {
@@ -458,44 +458,63 @@ void TresorActor::Work() {
 
 void TresorActor::Exchange(Job &job) {
 	auto started = std::chrono::steady_clock::now();
-	// the session's token is exchanged only at the IdP that issued it, with this node's client there
+	bool as_is = options.exchange == ExchangeKind::NONE; // the session's own token goes to the service (specs/063)
+	// the session's token is exchanged only at the IdP that issued it, with this node's client there; as it is, it
+	// goes only to a service this node logs in to through that same IdP
 	if (StripSlash(job.issuer) != StripSlash(session->Info().issuer)) {
 		Wipe(job.token);
 		Fail(job.acl_session, "this acl session's token is from another issuer than " + session->Info().host +
-		                          "'s login - it cannot be exchanged here");
+		                          "'s login - " + (as_is ? "not sent" : "it cannot be exchanged here"));
 		return;
 	}
-	auto exchanged = session->ExchangeForService(job.token, options.on_behalf_of, options.scope, options.audience);
+	string subject_token;
+	if (as_is) {
+		std::swap(subject_token, job.token);
+	} else {
+		auto exchanged = session->ExchangeForService(job.token, options.exchange, options.scope, options.audience);
+		if (!exchanged.Ok()) {
+			Wipe(job.token);
+			Fail(job.acl_session,
+			     "the identity provider refused to exchange this acl session's token: " + exchanged.error);
+			return;
+		}
+		std::swap(subject_token, exchanged.access_token);
+	}
 	Wipe(job.token);
-	if (!exchanged.Ok()) {
-		Fail(job.acl_session, "the identity provider refused to exchange this acl session's token: " + exchanged.error);
-		return;
-	}
-	// the exchanged token goes to the service only if it is meant for it: a JWT must name the pinned audience
+	// the token goes to the service only if it is meant for it: a JWT must name the pinned audience. An opaque one
+	// says nothing: the IdP's answer to an exchange for that audience is taken, a session's own token is not
 	if (!options.audience.empty()) {
 		bool is_jwt = false;
-		auto audiences = JwtAudiences(exchanged.access_token, is_jwt);
-		if (is_jwt && std::find(audiences.begin(), audiences.end(), options.audience) == audiences.end()) {
-			Wipe(exchanged.access_token);
-			Fail(job.acl_session, "the identity provider exchanged this acl session's token for one not meant for " +
-			                          options.audience + " - not sent");
+		auto audiences = JwtAudiences(subject_token, is_jwt);
+		bool named = std::find(audiences.begin(), audiences.end(), options.audience) != audiences.end();
+		if (!named && (is_jwt || as_is)) {
+			Wipe(subject_token);
+			Fail(job.acl_session,
+			     as_is ? "this acl session's token does not name the audience " + options.audience + " - not sent"
+			           : "the identity provider exchanged this acl session's token for one not meant for " +
+			                 options.audience + " - not sent");
 			return;
 		}
 	}
-	string body = "{\"subject_token\":" + JsonString(exchanged.access_token);
-	Wipe(exchanged.access_token);
+	string body = "{\"subject_token\":" + JsonString(subject_token);
 	if (job.expires_at > 0) {
 		body += ",\"ttl\":" + std::to_string(MaxValue<int64_t>(1, job.expires_at - NowSeconds()));
 	}
 	body += "}";
 	ServiceResponse response;
 	try {
-		response = session->Call("POST", "/v1/delegations", body);
+		response = session->Call("POST", DELEGATIONS_PATH, body);
 	} catch (...) {
+		Wipe(subject_token);
 		Wipe(body);
 		throw;
 	}
 	Wipe(body);
+	if (response.status != 201 && response.status != 200) {
+		// a service that quotes the token it refuses: its words are shown, never the token
+		response.body = StringUtil::Replace(response.body, subject_token, "<redacted>");
+	}
+	Wipe(subject_token);
 	if (response.status != 201 && response.status != 200) {
 		Fail(job.acl_session,
 		     "the service refused a delegation grant for this acl session: " +

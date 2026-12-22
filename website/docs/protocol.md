@@ -692,8 +692,8 @@ may pass on that the user does not hold is `403 no_verb`, as without a grant.
 
 A server obtains a **delegation grant** when a user's session opens on it:
 
-`POST /v1/delegations` — authenticated as the server, with the user's access token for this service
-in the body:
+`POST /v1/delegations` — authenticated as the server, with the user's access token in the
+body:
 
 ```json
 {"subject_token": "<user's access token>", "ttl": 28800}
@@ -701,15 +701,20 @@ in the body:
 
 → `201 {"id": "…", "subject": "…", "actor": "client:acl-node-prod", "expires_at": "…"}`
 
-- **The subject token** is a person's access token for this service (not a service's, and never the
-  actor's own), verified like any bearer token. The user's principals are taken at the exchange; a
-  new exchange picks up changed roles. The user hands the token to the server for exactly this
-  exchange. The server forwards it to its audience, the service, and must keep it no longer.
+- **The subject token** is a person's access token for this service, or for the servers that act for
+  people when the service is configured to take it (not a service's, and never the actor's own),
+  verified like any bearer token. A token for those servers is taken here only: it is never a login
+  to the service. A service not configured for its audience answers `401`. The user's principals are
+  taken at the exchange; a new exchange picks up changed roles. The user hands the token to the server
+  for exactly this exchange. The server forwards it to the service, and must keep it no longer.
 - **Getting the subject token** (non-normative). The token a user presented to the server was issued
   *for the server*: its audience is not this service. The server exchanges it at the identity
   provider that issued it — RFC 8693 token exchange, or Entra's On-Behalf-Of — for a token whose
-  audience is this service, and sends only that one here. The tresor client does this for
-  duckdb-acl's sessions (`ACT_FOR_SESSIONS`).
+  audience is this service, and sends that one here. The tresor client does this for
+  duckdb-acl's sessions (`ACT_FOR_SESSIONS`). Where the service takes tokens for the servers, a server
+  may send the user's token as it is: only because its operator said so, never because the service or
+  its discovery asked (tresor: `EXCHANGE 'none'` with `EXCHANGE_AUDIENCE`). Until it expires, such a
+  token opens those servers as the user.
 - **Lifetime.** A grant may outlive the user's token, because a session outlives an access token.
   The service caps `ttl`. A server asks for the session's remaining lifetime and revokes the grant
   when the session ends (non-normative).

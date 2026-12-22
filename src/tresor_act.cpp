@@ -29,7 +29,7 @@ struct ActBindData : public TableFunctionData {
 	explicit ActBindData(TresorCatalog &catalog_p) : catalog(catalog_p) {
 	}
 	TresorCatalog &catalog;
-	bool on_behalf_of = false;
+	ExchangeKind exchange = ExchangeKind::TOKEN_EXCHANGE;
 	string scope;
 	string audience;
 	int64_t grant_wait_seconds = DEFAULT_GRANT_WAIT_SECONDS;
@@ -49,7 +49,7 @@ unique_ptr<FunctionData> ActBind(ClientContext &context, TableFunctionBindInput 
 			throw InvalidInputException("act_for_sessions: %s must not be NULL", name);
 		}
 		if (name == "exchange") {
-			data->on_behalf_of = ParseExchange(named.second.ToString());
+			data->exchange = ParseExchange(named.second.ToString());
 		} else if (name == "exchange_scope") {
 			data->scope = named.second.ToString();
 		} else if (name == "exchange_audience") {
@@ -116,8 +116,8 @@ void ActScan(ClientContext &context, TableFunctionInput &input, DataChunk &outpu
 	bool changed;
 	ActorOptions options;
 	try {
-		options = ActingOptions(catalog.Session(), data.on_behalf_of, data.scope, data.audience,
-		                        data.grant_wait_seconds, service);
+		options = ActingOptions(catalog.Session(), data.exchange, data.scope, data.audience, data.grant_wait_seconds,
+		                        service);
 		changed = catalog.ActForSessions(options);
 	} catch (std::exception &ex) {
 		event.Failed(ex);
@@ -129,7 +129,7 @@ void ActScan(ClientContext &context, TableFunctionInput &input, DataChunk &outpu
 		event.None(); // already acting, with these options
 	}
 	output.data[0].Append(Value(service));
-	output.data[1].Append(Value(options.on_behalf_of ? "on_behalf_of" : "token_exchange"));
+	output.data[1].Append(Value(ExchangeKindName(options.exchange)));
 	output.data[2].Append(OrNull(options.audience));
 	output.data[3].Append(OrNull(options.scope));
 	output.data[4].Append(Value::BOOLEAN(changed));

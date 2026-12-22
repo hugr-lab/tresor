@@ -336,6 +336,7 @@ NODE_TOKENS = {
     "node-token-erin": {"subject": "erin", "roles": ["role:analysts"], "create": False},  # a grant living 1 s
     "node-token-slow": {"subject": "alice", "roles": ["role:analysts"], "create": False},  # exchanged after 3 s
     "node-token-mallory": {"subject": "mallory", "roles": [], "create": False},  # exchanged for payroll-api
+    "node-token-stranger": {"subject": "stranger", "roles": [], "create": False},  # specs/063: exchanged, then refused
     "node-token-frank": {"subject": "frank", "roles": ["role:analysts"], "create": False},  # specs/048: another user
 }
 REFUSED_NODE_TOKEN = "node-token-dave"  # the IdP refuses to exchange it
@@ -351,7 +352,10 @@ IDP_STATS = {"authorize": 0, "refresh": 0, "refresh_scope": "", "revoked_tokens"
              "device_audience": "", "last_federated": "", "last_kid": "", "last_x5t": "",
              "variable_requests": 0,  # specs/018: every /v1/variables request, whatever the realm
              # specs/061: what the acting realms answered under a delegation grant - lists, material fetches
-             "delegated_lists": 0, "delegated_fetches": 0, "node_fetches": 0}
+             "delegated_lists": 0, "delegated_fetches": 0, "node_fetches": 0,
+             # specs/063: token exchanges asked of the IdP, subject tokens the service received, and those of them
+             # that were a session's own (for the nodes' audience)
+             "exchange_requests": 0, "subject_tokens": 0, "own_subject_tokens": 0}
 # specs/061: the acting realms' secrets list under a grant answers 503 - the service down for a session's statements
 # (/_acting_down, /_acting_up); /_revoke_grants?user=<subject> drops that user's grants, as an administrator would
 ACTING_DOWN = [False]
@@ -1247,9 +1251,21 @@ class Handler(BaseHTTPRequestHandler):
             self.problem(403, "actor_not_allowed", "only a service acts for users")
             return
         body = self.body()
+        subject_token = body.get("subject_token", "")
         with LOCK:
-            entry = TOKENS.get(body.get("subject_token", ""))
+            entry = TOKENS.get(subject_token)
+            IDP_STATS["subject_tokens"] += 1
         user = entry["identity"] if entry else None
+        # specs/063: a session's own token, for the nodes' audience - a service configured to take it; `stranger` is
+        # one it refuses, quoting the token as a careless service might
+        claims = jwt_claims(subject_token)
+        if user is None and claims.get("aud") == "duckdb-nodes":
+            with LOCK:
+                IDP_STATS["own_subject_tokens"] += 1
+            user = {"subject": claims.get("sub"), "roles": ["role:analysts"], "create": False}
+        if user is not None and user["subject"] == "stranger":
+            self.problem(401, "unauthenticated", "not taken: %s" % subject_token)
+            return
         if user is None or user["subject"].startswith("client:"):
             self.problem(401, "unauthenticated", "the subject token is not a user's token for this service")
             return
@@ -1596,6 +1612,7 @@ class Handler(BaseHTTPRequestHandler):
             elif grant == "urn:ietf:params:oauth:grant-type:token-exchange":
                 at = "urn:ietf:params:oauth:token-type:access_token"
                 subject = form.get("subject_token")
+                IDP_STATS["exchange_requests"] += 1
                 IDP_STATS["exchange_audience"] = form.get("audience", "")  # specs/015: the node's pinned one
                 if not client_ok(form, self.base() + "/" + realm + "/token"):
                     self.send(401, {"error": "invalid_client", "error_description": "bad client credentials"})

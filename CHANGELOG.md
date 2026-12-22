@@ -7,8 +7,19 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`EXCHANGE 'none'`** (specs/063), beside `token_exchange` and `on_behalf_of`, at `ATTACH` and
+  `act_for_sessions()`: a node acting for duckdb-acl's sessions sends a session's own token to the service instead of
+  exchanging it first, for a service configured to take tokens for the nodes' audience. `EXCHANGE_AUDIENCE` is
+  required: a token that does not name it, or is of another issuer, is not sent. A `managed_identity` login can act
+  this way too. The protocol's subject token may be for the servers that act for people.
+
 ### Changed
 
+- A service that answers 401 to a session's token when a grant is asked for (specs/063): the session's calls and the
+  audit give the service's reason (`unauthenticated`), not a general failure (`transport`). A token the service quotes
+  is redacted.
 - **duckdb-ext-common v0.21.0** (its spec 024): the shared OIDC core can trust a CA bundle without the system's roots.
   tresor does not use it: `CA_BUNDLE` is still trusted beside them. The contracts are unchanged. An extension that
   builds tresor in together with duckdb-acl needs both on this tag.

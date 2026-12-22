@@ -205,9 +205,12 @@ tokens. For every session it trades the user's token for one meant for the servi
   sign-in did not satisfy make On-Behalf-Of fail with `interaction_required` (`AADSTS50076`,
   `AADSTS50079`), and the node cannot prompt anyone. Apply the same policies to the node's API, so
   that they are met when the user signs in.
-- A node that logs in with `FLOW 'managed_identity'` cannot act for users: it is no client that can
-  exchange tokens. On Azure, make the managed identity the **federated credential of the node's
-  application** instead, so the node holds no secret:
+- A node that logs in with `FLOW 'managed_identity'` is no client that can exchange tokens. It acts for
+  users only with `EXCHANGE 'none'`, which sends the user's token as it is to a service configured to
+  take it ([concepts](./concepts.md#on-a-duckdb-acl-node)):
+  `EXCHANGE 'none', EXCHANGE_AUDIENCE '<node client id>'`. Otherwise, on Azure, make the managed
+  identity the **federated credential of the node's
+  application**, so the node holds no secret:
   - App registrations → the node → **Certificates & secrets** → **Federated credentials** → **Add
     credential** → scenario **Managed identity** → the identity;
   - the secret: `FLOW 'federated'`, `ASSERTION_SOURCE 'azure_managed_identity'` (below). tresor asks

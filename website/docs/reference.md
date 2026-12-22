@@ -24,10 +24,10 @@ before tresor sees the path.
 | `INSECURE_HTTP` | boolean | `false` | Plain http, for a service on this machine only (`127.0.0.1`, `::1`, `localhost`). |
 | `LOGIN_TIMEOUT` | seconds | `300` | How long a person's login waits. |
 | `REMEMBER` | boolean | `true` | Keep a person's login in the credential store (`tresor_keychain`). `REMEMBER true` is refused for a service's login. |
-| `ACT_FOR_SESSIONS` | boolean | `false` | On a duckdb-acl node: act for each session's user, in its management and in the calls acl marks the user's context ([Concepts](./concepts.md#on-a-duckdb-acl-node)); every other lookup is the node's. Needs a service login of flow `client_credentials` or `federated`. |
-| `EXCHANGE` | `'token_exchange'`, `'on_behalf_of'` | `'token_exchange'` | With `ACT_FOR_SESSIONS`: RFC 8693, or Entra's On-Behalf-Of. |
-| `EXCHANGE_SCOPE` | text | — | With `ACT_FOR_SESSIONS`: the scope asked for. Required with `on_behalf_of` (`api://…/.default`). |
-| `EXCHANGE_AUDIENCE` | text | the discovery's `audience`, when the node's own token is issued for it | With `ACT_FOR_SESSIONS`: the audience users' tokens are exchanged for. Required when the discovery sets `audience_parameter`; ignored with `on_behalf_of` (its scope decides). |
+| `ACT_FOR_SESSIONS` | boolean | `false` | On a duckdb-acl node: act for each session's user, in its management and in the calls acl marks the user's context ([Concepts](./concepts.md#on-a-duckdb-acl-node)); every other lookup is the node's. Needs a service login of flow `client_credentials` or `federated` (or `managed_identity`, with `EXCHANGE 'none'`). |
+| `EXCHANGE` | `'token_exchange'`, `'on_behalf_of'`, `'none'` | `'token_exchange'` | With `ACT_FOR_SESSIONS`: RFC 8693, Entra's On-Behalf-Of, or the session's own token sent as it is ([Concepts](./concepts.md#on-a-duckdb-acl-node)). |
+| `EXCHANGE_SCOPE` | text | — | With `ACT_FOR_SESSIONS`: the scope asked for. Required with `on_behalf_of` (`api://…/.default`), refused with `none`. |
+| `EXCHANGE_AUDIENCE` | text | the discovery's `audience`, when the node's own token is issued for it | With `ACT_FOR_SESSIONS`: the audience users' tokens are exchanged for. Required when the discovery sets `audience_parameter`; ignored with `on_behalf_of` (its scope decides). Required with `none`: the audience a session's token must name to be sent. |
 | `SESSION_GRANT_WAIT` | seconds, 0 to 600 | `10` | With `ACT_FOR_SESSIONS`: how long a call through a session's delegation grant waits for it. |
 
 ## The `tresor` secret: a service's login

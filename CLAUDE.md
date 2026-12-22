@@ -128,9 +128,10 @@ pointers, braces always, short comments. 2.0 API drift to expect: `ScalarFunctio
 - **The ATTACH path has no scheme** (`tresor:host[:port][/base]`, https implied): an `https://` path
   makes duckdb require httpfs and force READ_ONLY before it looks at the type. A test pins this.
 - **Never** write secret material to disk, log or emit material / tokens / session handles /
-  delegation grant ids, or send an IdP token to anyone but its audience. The one exception
-  (specs/012, the owner's decision of 2026-09-24): a **person's refresh token** is kept in the **OS
-  credential store** (duckdb-ext-common `keychain/`). It is never kept in a file, and never with an
+  delegation grant ids, or send an IdP token to anyone but its audience. Two exceptions. `EXCHANGE 'none'`
+  (specs/063, the owner's decision of 2026-12-22): a session's own token, for the nodes' audience, goes to the attached
+  service, only when the operator writes it with `EXCHANGE_AUDIENCE`. And (specs/012, the owner's decision of
+  2026-09-24) a **person's refresh token** is kept in the **OS credential store** (duckdb-ext-common `keychain/`). It is never kept in a file, and never with an
   access token, a grant or material. Tests never touch that store (`TRESOR_KEYCHAIN=memory` in the
   test scripts).
 - **Login directly with the IdP**, never through the secrets service.

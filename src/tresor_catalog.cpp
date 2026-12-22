@@ -129,7 +129,7 @@ void TresorCatalog::Initialize(bool load_builtin) {
 }
 
 static bool SameActing(const ActorOptions &a, const ActorOptions &b) {
-	return a.on_behalf_of == b.on_behalf_of && a.scope == b.scope && a.audience == b.audience &&
+	return a.exchange == b.exchange && a.scope == b.scope && a.audience == b.audience &&
 	       a.grant_wait_seconds == b.grant_wait_seconds;
 }
 

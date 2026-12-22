@@ -29,7 +29,7 @@ struct AttachRequest {
 	int64_t timeout_seconds = 300;
 	// acting for duckdb-acl's sessions (specs/008)
 	bool act_for_sessions = false;
-	bool on_behalf_of = false; // EXCHANGE 'on_behalf_of' (Entra); else RFC 8693 token exchange
+	ExchangeKind exchange = ExchangeKind::TOKEN_EXCHANGE;
 	string exchange_scope;
 	string exchange_audience; // EXCHANGE_AUDIENCE: pinned on the node, not taken from the service
 	int64_t grant_wait_seconds = DEFAULT_GRANT_WAIT_SECONDS;
@@ -40,8 +40,10 @@ struct AttachRequest {
 
 AttachRequest ParseAttach(const string &path, const unordered_map<string, Value> &options);
 
-//! EXCHANGE's value: true for 'on_behalf_of', false for 'token_exchange'; anything else is refused.
-bool ParseExchange(const string &value);
+//! EXCHANGE's value; anything else than its three is refused.
+ExchangeKind ParseExchange(const string &value);
+//! What each EXCHANGE needs of EXCHANGE_SCOPE and EXCHANGE_AUDIENCE, at ATTACH and at act_for_sessions() alike.
+void CheckExchange(ExchangeKind exchange, const string &scope, const string &audience);
 //! SESSION_GRANT_WAIT, checked: 0 to 600 seconds.
 int64_t ParseGrantWait(int64_t seconds);
 

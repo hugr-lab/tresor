@@ -242,8 +242,10 @@ ServiceResponse TresorSession::Call(const string &method, const string &path, co
 		if (result.status == 401 && attempt == 0) {
 			continue; // the protocol's rule: refresh and retry once
 		}
-		if (result.status == 401 && extra_headers.count("Delegation")) {
-			// the login was just renewed: the grant is what the service refuses - the caller's to handle
+		if (result.status == 401 &&
+		    (extra_headers.count("Delegation") || (method == "POST" && path == DELEGATIONS_PATH))) {
+			// the login was just renewed: the grant, or the user's token a grant is asked with, is what the service
+			// refuses - the caller's to handle
 			ServiceResponse refused;
 			refused.status = result.status;
 			refused.body = std::move(result.body);
@@ -261,8 +263,22 @@ ServiceResponse TresorSession::Call(const string &method, const string &path, co
 	                            info.host);
 }
 
-oidc::TokenSet TresorSession::ExchangeForService(const string &subject_token, bool on_behalf_of, const string &scope,
-                                                 const string &audience) {
+string ExchangeKindName(ExchangeKind kind) {
+	switch (kind) {
+	case ExchangeKind::ON_BEHALF_OF:
+		return "on_behalf_of";
+	case ExchangeKind::NONE:
+		return "none";
+	default:
+		return "token_exchange";
+	}
+}
+
+oidc::TokenSet TresorSession::ExchangeForService(const string &subject_token, ExchangeKind exchange,
+                                                 const string &scope, const string &audience) {
+	if (exchange == ExchangeKind::NONE) {
+		throw InternalException("tresor: EXCHANGE 'none' exchanges nothing");
+	}
 	HttpScope http(Client());
 	ServiceCredential proof; // paths and ids: copied under the lock - the files are read and the IdP called outside it
 	{
@@ -284,7 +300,7 @@ oidc::TokenSet TresorSession::ExchangeForService(const string &subject_token, bo
 		out.error_code = "invalid_client";
 		return out;
 	}
-	if (on_behalf_of) {
+	if (exchange == ExchangeKind::ON_BEHALF_OF) {
 		out = oidc::OnBehalfOf(info.endpoints, auth, subject_token, scope);
 	} else {
 		// asked with a refresh token (specs/010): Keycloak binds the exchanged token to the user's SSO session
