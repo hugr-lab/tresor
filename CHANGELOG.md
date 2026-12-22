@@ -22,6 +22,9 @@ All notable changes to tresor are documented here. The format follows
 
 ### Changed
 
+- **A service can be a delegation grant's subject** (specs/065), as a person is: an ETL job that opens a session on a
+  node uses the secrets granted to it there. The protocol said a person's token only, and the reference server answered
+  `422`. The extension is unchanged.
 - **A session whose grant is over is told so** (specs/064): in the user's context every lookup fails with "connect
   again" once the grant expired or the service refused it. It was "no match", and DuckDB went on to another storage's
   secret or read without one.

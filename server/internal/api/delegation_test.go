@@ -167,9 +167,6 @@ func TestExchangeRefusals(t *testing.T) {
 	if _, r := f.grantFor(node, node); r.status != 422 {
 		t.Fatalf("self-exchange: %d", r.status)
 	}
-	if _, r := f.grantFor(node, f.etl); r.status != 422 {
-		t.Fatalf("a service as the subject: %d", r.status)
-	}
 	if _, r := f.grantFor(pinned, f.alice); r.status != 403 {
 		t.Fatalf("an actor pinned to another issuer: %d", r.status)
 	}
@@ -181,6 +178,47 @@ func TestExchangeRefusals(t *testing.T) {
 	expires, _ := time.Parse(time.RFC3339, r.json(t)["expires_at"].(string))
 	if d := time.Until(expires); d < 7*time.Hour || d > 8*time.Hour+time.Minute {
 		t.Fatalf("the cap: %v", d)
+	}
+}
+
+// A service that opens a session on a node is a subject as a person is (specs/065): its own grants, never the
+// node's, and management where it is an administrator and the node may pass it.
+func TestServiceSubject(t *testing.T) {
+	f := newFixture(t, "")
+	body := `{"type":"http","scope":["https://x.example"],"params":{"bearer_token":"x"}}`
+	for name, principal := range map[string]string{"jobs_own": "role:jobs", "nodes_own": "role:nodes"} {
+		if r := f.do("PUT", "/v1/secrets/"+name, f.etl, body); r.status/100 != 2 {
+			t.Fatalf("PUT %s: %d %s", name, r.status, r.body)
+		}
+		if r := f.do("PUT", "/v1/secrets/"+name+"/grants/g", f.etl,
+			`{"principal":"`+principal+`","verbs":["use"]}`); r.status/100 != 2 {
+			t.Fatalf("grant %s: %d %s", name, r.status, r.body)
+		}
+	}
+	node := f.idp.Service(t, "duckdb-secrets", "node", "nodes")
+	job := f.idp.Service(t, "duckdb-secrets", "job", "jobs")
+	grant, r := f.grantFor(node, job)
+	if grant == "" {
+		t.Fatalf("a service as the subject: %d %s", r.status, r.body)
+	}
+	if r := f.do("GET", "/v1/secrets/jobs_own", node, "", "Delegation", grant); r.status != 200 {
+		t.Fatalf("the service's own secret: %d %s", r.status, r.body)
+	}
+	if r := f.do("GET", "/v1/secrets/nodes_own", node, "", "Delegation", grant); r.status != 404 {
+		t.Fatalf("the node's secret under the service's grant: %d", r.status)
+	}
+	if r := f.do("PUT", "/v1/secrets/by_job", node, body, "Delegation", grant); r.status != 403 {
+		t.Fatalf("a write for a service that is no administrator: %d", r.status)
+	}
+	adminNode := f.idp.Service(t, "duckdb-secrets", "admin-node")
+	for actor, want := range map[string]int{node: 403, adminNode: 201} {
+		grant, r := f.grantFor(actor, f.etl)
+		if grant == "" {
+			t.Fatalf("an administrator service as the subject: %d %s", r.status, r.body)
+		}
+		if r := f.do("PUT", "/v1/secrets/by_etl", actor, body, "Delegation", grant); r.status != want {
+			t.Fatalf("a write for an administrator service: %d, want %d: %s", r.status, want, r.body)
+		}
 	}
 }
 

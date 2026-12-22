@@ -110,7 +110,7 @@ No credentials mode is involved: the page sends a bearer token, never a cookie.
 ## Delegation
 
 - **Actors.** A server listed in `policy.actors`, optionally pinned to the issuer of its token,
-  exchanges a person's token for a grant. The grant lives in memory only (8 h at most, and at most
+  exchanges the token of a session's user, a person or a service, for a grant (tresor specs/065). The grant lives in memory only (8 h at most, and at most
   100 000 grants), is bound to that server, and is never logged.
 - **Revocation.** Admins revoke by actor or subject (`DELETE /v1/delegations?actor=…`), and users
   revoke their own grants.

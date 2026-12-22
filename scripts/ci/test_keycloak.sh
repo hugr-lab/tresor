@@ -237,7 +237,15 @@ TRESOR_KC_DOOR_TOKEN_ADMIN="$(curl -sf -d grant_type=password -d client_id=acl-d
 	echo "test_keycloak: no token for bob through acl-door - cannot run the actor test" >&2
 	exit 1
 }
-export TRESOR_KC_DOOR_TOKEN TRESOR_KC_DOOR_TOKEN_ADMIN
+# ... and a service's own, as an ETL job opens a session on the node (specs/065)
+TRESOR_KC_DOOR_TOKEN_SERVICE="$(curl -sf -d grant_type=client_credentials -d client_id=acl-job \
+	-d client_secret=job-secret "$issuer/protocol/openid-connect/token" |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' || true)"
+[ -n "$TRESOR_KC_DOOR_TOKEN_SERVICE" ] || {
+	echo "test_keycloak: no token for the service acl-job - cannot run the actor test" >&2
+	exit 1
+}
+export TRESOR_KC_DOOR_TOKEN TRESOR_KC_DOOR_TOKEN_ADMIN TRESOR_KC_DOOR_TOKEN_SERVICE
 
 status=0
 # the reference server's own tests first, so the conformance run's summary is the last one printed
