@@ -522,7 +522,7 @@ AttachRequest ParseAttach(const string &path, const unordered_map<string, Value>
 			request.act_for_sessions = BooleanValue::Get(value.DefaultCastAs(LogicalType::BOOLEAN));
 		} else if (key == "exchange") {
 			actor_option_given = true;
-			request.on_behalf_of = ParseExchange(value.ToString());
+			request.exchange = ParseExchange(value.ToString());
 		} else if (key == "exchange_scope") {
 			actor_option_given = true;
 			request.exchange_scope = value.ToString();
@@ -548,10 +548,7 @@ AttachRequest ParseAttach(const string &path, const unordered_map<string, Value>
 		throw InvalidInputException("tresor: ACT_FOR_SESSIONS is for a node's service login (SECRET of flow "
 		                            "client_credentials), not a person's LOGIN");
 	}
-	if (request.on_behalf_of && request.exchange_scope.empty()) {
-		throw InvalidInputException("tresor: EXCHANGE 'on_behalf_of' needs EXCHANGE_SCOPE (the service's "
-		                            "api://.../.default)");
-	}
+	CheckExchange(request.exchange, request.exchange_scope, request.exchange_audience);
 	if (request.mode_given && !request.secret_name.empty()) {
 		throw InvalidInputException("tresor: LOGIN is how a person logs in and SECRET how a service does - not both");
 	}
@@ -648,12 +645,28 @@ vector<string> JwtAudiences(const string &token, bool &is_jwt) {
 	return claims.audiences;
 }
 
-bool ParseExchange(const string &value) {
-	auto kind = StringUtil::Lower(value);
-	if (kind != "token_exchange" && kind != "on_behalf_of") {
-		throw InvalidInputException("tresor: EXCHANGE is 'token_exchange' or 'on_behalf_of', not '%s'", value);
+ExchangeKind ParseExchange(const string &value) {
+	auto name = StringUtil::Lower(value);
+	for (auto kind : {ExchangeKind::TOKEN_EXCHANGE, ExchangeKind::ON_BEHALF_OF, ExchangeKind::NONE}) {
+		if (name == ExchangeKindName(kind)) {
+			return kind;
+		}
 	}
-	return kind == "on_behalf_of";
+	throw InvalidInputException("tresor: EXCHANGE is 'token_exchange', 'on_behalf_of' or 'none', not '%s'", value);
+}
+
+void CheckExchange(ExchangeKind exchange, const string &scope, const string &audience) {
+	if (exchange == ExchangeKind::ON_BEHALF_OF && scope.empty()) {
+		throw InvalidInputException("tresor: EXCHANGE 'on_behalf_of' needs EXCHANGE_SCOPE (the service's "
+		                            "api://.../.default)");
+	}
+	if (exchange == ExchangeKind::NONE && audience.empty()) {
+		throw InvalidInputException("tresor: EXCHANGE 'none' sends sessions' tokens to the service as they are - it "
+		                            "needs EXCHANGE_AUDIENCE, the audience whose tokens may leave this node");
+	}
+	if (exchange == ExchangeKind::NONE && !scope.empty()) {
+		throw InvalidInputException("tresor: EXCHANGE 'none' exchanges nothing - it takes no EXCHANGE_SCOPE");
+	}
 }
 
 int64_t ParseGrantWait(int64_t seconds) {
@@ -1004,14 +1017,16 @@ shared_ptr<TresorSession> Login(ClientContext &context, const AttachRequest &req
 	// a LOGIN given is a person asking to log in as themselves: no secret is looked up for them
 	auto service_secret = request.mode_given ? nullptr : FindServiceSecret(context, request);
 	auto secret_flow = service_secret ? StringUtil::Lower(SecretString(*service_secret, "flow")) : string();
-	if (request.act_for_sessions && secret_flow != "client_credentials" && secret_flow != "federated") {
+	if (request.act_for_sessions && secret_flow != "client_credentials" && secret_flow != "federated" &&
+	    !(request.exchange == ExchangeKind::NONE && secret_flow == "managed_identity")) {
 		// refused before any login: a headless node must not sit in a browser or device flow first; and a managed
-		// identity is no client at the IdP, so it has nothing to exchange a session's token as (specs/013)
+		// identity is no client at the IdP, so it has nothing to exchange a session's token as (specs/013) -
+		// only EXCHANGE 'none' asks for no exchange (specs/063)
 		throw InvalidInputException(
 		    secret_flow == "managed_identity"
 		        ? "tresor: ACT_FOR_SESSIONS needs a client at the identity provider to exchange tokens as - a "
 		          "managed identity is none (use FLOW 'federated' with ASSERTION_SOURCE 'azure_managed_identity', "
-		          "or 'client_credentials' with a key)"
+		          "or 'client_credentials' with a key; or EXCHANGE 'none', where the service takes the node's tokens)"
 		        : "tresor: ACT_FOR_SESSIONS needs a service login - a SECRET of flow client_credentials or federated");
 	}
 	if (service_secret && request.remember_given && request.remember) {

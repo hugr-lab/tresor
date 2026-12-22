@@ -1,0 +1,314 @@
+# name: test/sql/attach/session_token.test
+# description: EXCHANGE 'none' (specs/063) - a session's own token traded for the grant, only for the audience the node pins
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require acl_stub
+
+require httpfs
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+SET tresor_audit_level = 'all';
+
+statement ok
+CALL enable_logging('tresor');
+
+statement ok
+CREATE MACRO fake(what) AS (SELECT regexp_extract(content, '"' || what || '": ([^,}]*)', 1)::INTEGER FROM read_text('http://127.0.0.1:{TRESOR_TEST_PORT}/_stats'));
+
+statement ok
+SELECT acl_stub_publisher('acl_stub (ACLC 2)');
+
+# --- the options: the operator names the one audience whose tokens leave the node ---------------------------------
+
+statement ok
+CREATE SECRET node_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, EXCHANGE 'none');
+----
+needs EXCHANGE_AUDIENCE
+
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, EXCHANGE 'none', EXCHANGE_AUDIENCE 'duckdb-nodes', EXCHANGE_SCOPE 'x');
+----
+takes no EXCHANGE_SCOPE
+
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, EXCHANGE 'none', EXCHANGE_AUDIENCE 'duckdb-nodes');
+----
+configure ACT_FOR_SESSIONS
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true);
+
+statement error
+CALL corp.act_for_sessions(exchange := 'none');
+----
+needs EXCHANGE_AUDIENCE
+
+statement error
+CALL corp.act_for_sessions(exchange := 'none', exchange_audience := 'duckdb-nodes', exchange_scope := 'x');
+----
+takes no EXCHANGE_SCOPE
+
+# a client_credentials login acts with it too
+query IIIII
+CALL corp.act_for_sessions(exchange := 'none', exchange_audience := 'duckdb-nodes');
+----
+corp	none	duckdb-nodes	NULL	true
+
+query I
+SELECT changed FROM corp.act_for_sessions(exchange := 'NONE', exchange_audience := 'duckdb-nodes');
+----
+false
+
+# another exchange for the same audience is another way of acting
+statement error
+CALL corp.act_for_sessions(exchange_audience := 'duckdb-nodes');
+----
+already acts for duckdb-acl sessions, with other options
+
+statement ok
+DETACH corp;
+
+# a token the service refuses after an exchange: the same words, the exchanged token redacted
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 5);
+
+statement ok
+SELECT acl_stub_open('x1', 'node-token-stranger', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SET acl_stub_session = 'x1';
+
+statement error
+SELECT * FROM corp.whoami();
+----
+the service refused a delegation grant for this acl session: HTTP 401 unauthenticated: not taken: <redacted>
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT subject FROM corp.whoami();
+----
+client:etl
+
+statement ok
+DETACH corp;
+
+# a person's login never acts, nor does a token held
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}' AS me (INSECURE_HTTP true, LOGIN 'browser', ACT_FOR_SESSIONS true, EXCHANGE 'none', EXCHANGE_AUDIENCE 'duckdb-nodes');
+----
+not a person's LOGIN
+
+statement ok
+CREATE SECRET held (TYPE tresor, SCOPE 'tresor:elsewhere', FLOW 'token', TOKEN 'x');
+
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}' AS me (INSECURE_HTTP true, SECRET held, ACT_FOR_SESSIONS true, EXCHANGE 'none', EXCHANGE_AUDIENCE 'duckdb-nodes');
+----
+needs a service login
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}' AS me (INSECURE_HTTP true, LOGIN 'browser');
+
+statement error
+CALL me.act_for_sessions(exchange := 'none', exchange_audience := 'duckdb-nodes');
+----
+needs a service login
+
+statement ok
+DETACH me;
+
+statement ok
+DROP SECRET node_login;
+
+# --- a managed identity: no client at the identity provider, and none is needed --------------------------------
+
+statement ok
+CREATE SECRET mi (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'managed_identity',
+    ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', AUDIENCE 'duckdb-secrets');
+
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, EXCHANGE_AUDIENCE 'duckdb-nodes');
+----
+a managed identity is none
+
+statement error
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, EXCHANGE 'on_behalf_of', EXCHANGE_SCOPE 'x');
+----
+a managed identity is none
+
+# the same at the late call
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true);
+
+statement error
+CALL corp.act_for_sessions(exchange_audience := 'duckdb-nodes');
+----
+a managed identity is no client at the identity provider
+
+query II
+SELECT exchange, changed FROM corp.act_for_sessions(exchange := 'none', exchange_audience := 'duckdb-nodes');
+----
+none	true
+
+statement ok
+DETACH corp;
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, EXCHANGE 'none', EXCHANGE_AUDIENCE 'duckdb-nodes', SESSION_GRANT_WAIT 5);
+
+# --- the session's own token is what the service gets, and the identity provider is asked for nothing ----------
+
+statement ok
+SET VARIABLE exchanges = fake('exchange_requests');
+
+statement ok
+SET VARIABLE received = fake('subject_tokens');
+
+statement ok
+SET VARIABLE own = fake('own_subject_tokens');
+
+query I
+SELECT acl_stub_open('t1', 'eyJhbGciOiJub25lIn0.eyJpc3MiOiJpZHAiLCJzdWIiOiJhbGljZSIsImF1ZCI6ImR1Y2tkYi1ub2RlcyJ9.c2ln', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 't1';
+
+query II
+SELECT subject, actor FROM corp.whoami();
+----
+alice	client:mi
+
+statement ok
+SET acl_stub_user_context = true;
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR alice
+
+statement ok
+SET acl_stub_user_context = false;
+
+statement ok
+SET acl_stub_session = '';
+
+query III
+SELECT fake('exchange_requests') - getvariable('exchanges'), fake('subject_tokens') - getvariable('received'), fake('own_subject_tokens') - getvariable('own');
+----
+0	1	1
+
+# --- what never leaves the node: a token for another audience, of another issuer, or one that names no audience ----
+
+statement ok
+SELECT acl_stub_open('t2', 'eyJhbGciOiJub25lIn0.eyJpc3MiOiJpZHAiLCJzdWIiOiJhbGljZSIsImF1ZCI6InBheXJvbGwtYXBpIn0.c2ln', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SELECT acl_stub_open('t3', 'eyJhbGciOiJub25lIn0.eyJpc3MiOiJpZHAiLCJzdWIiOiJhbGljZSIsImF1ZCI6ImR1Y2tkYi1ub2RlcyJ9.c2ln', 'https://other.example/idp', 300);
+
+statement ok
+SELECT acl_stub_open('t4', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SET acl_stub_session = 't2';
+
+statement error
+SELECT * FROM corp.whoami();
+----
+does not name the audience duckdb-nodes - not sent
+
+statement ok
+SET acl_stub_session = 't3';
+
+statement error
+SELECT * FROM corp.whoami();
+----
+is from another issuer than
+
+statement ok
+SET acl_stub_session = 't4';
+
+statement error
+SELECT * FROM corp.whoami();
+----
+does not name the audience duckdb-nodes - not sent
+
+statement ok
+SET acl_stub_session = '';
+
+query II
+SELECT fake('exchange_requests') - getvariable('exchanges'), fake('subject_tokens') - getvariable('received');
+----
+0	1
+
+# --- a service that does not take the token: the user's secrets refused, the node's own working -----------------
+
+statement ok
+SELECT acl_stub_open('t5', 'eyJhbGciOiJub25lIn0.eyJpc3MiOiJpZHAiLCJzdWIiOiJzdHJhbmdlciIsImF1ZCI6ImR1Y2tkYi1ub2RlcyJ9.c2ln', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+
+statement ok
+SET acl_stub_session = 't5';
+
+# its words, the token redacted from them
+statement error
+SELECT * FROM corp.whoami();
+----
+the service refused a delegation grant for this acl session: HTTP 401 unauthenticated: not taken: <redacted>
+
+statement ok
+SET acl_stub_user_context = true;
+
+query I
+SELECT count(*) FROM which_secret('s3://acting/x.parquet', 's3');
+----
+0
+
+statement ok
+SET acl_stub_user_context = false;
+
+query I
+SELECT tresor_secret_param('traced', 'as_seen');
+----
+VARCHAR client:mi
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT subject FROM corp.whoami();
+----
+client:mi
+
+# --- the grant ends with the session; no event carries a token -------------------------------------------------------
+
+query I
+SELECT acl_stub_close('t1', 'client');
+----
+1
+
+statement ok
+DETACH corp;
+
+query II
+SELECT detail, count(*) FROM duckdb_logs_parsed('tresor') WHERE kind = 'session_grant' GROUP BY ALL ORDER BY ALL;
+----
+failed	5
+obtained	1
+revoked	1
+
+query I
+SELECT count(*) FROM duckdb_logs WHERE type = 'tresor' AND (message LIKE '%eyJ%' OR message LIKE '%node-token%');
+----
+0

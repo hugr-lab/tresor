@@ -80,3 +80,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [060](060-mint-sign/spec.md) | `sign` - a computed parameter that signs with a key the service holds, by the secret's algorithm; keys the service makes (protocol text) | implemented (tresor-server 0.11.0; amended: the RSA key size in the name) |
 | [061](061-acting-sessions/spec.md) | a session a pool acts in (duckdb-acl spec 223) - delegation as the user's, nothing served across statements, the pool named in the audit (TRSA 2) | implemented |
 | [062](062-release-0.3.1/spec.md) | tresor 0.3.1 - a session a service's pool acts in (specs/061); the first in community since 0.2.0 | released |
+| [063](063-session-token-as-is/spec.md) | acting for sessions with the session's own token (`EXCHANGE 'none'`) - for a service that takes the nodes' audience; a managed identity can act | implemented |

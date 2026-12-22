@@ -67,8 +67,8 @@ unique_ptr<Catalog> TresorAttach(optional_ptr<StorageExtensionInfo> storage_info
 		if (request.act_for_sessions) {
 			try {
 				acting = make_uniq<tresor::ActorOptions>(
-				    tresor::ActingOptions(*session, request.on_behalf_of, request.exchange_scope,
-				                          request.exchange_audience, request.grant_wait_seconds, name));
+				    tresor::ActingOptions(*session, request.exchange, request.exchange_scope, request.exchange_audience,
+				                          request.grant_wait_seconds, name));
 			} catch (...) {
 				session->Close();
 				throw;

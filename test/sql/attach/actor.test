@@ -33,7 +33,7 @@ needs EXCHANGE_SCOPE
 statement error
 ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, EXCHANGE 'saml');
 ----
-EXCHANGE is 'token_exchange' or 'on_behalf_of'
+EXCHANGE is 'token_exchange', 'on_behalf_of' or 'none'
 
 # the audience users' tokens are exchanged for is the node's to decide: a service naming another audience than
 # the node's own token has is refused (a compromised service must not pick where users' tokens go)

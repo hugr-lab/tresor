@@ -76,7 +76,10 @@ principals (the policy layer's job).
 - send a user's identity-provider token anywhere but to the service it was issued for (`aud`) — a
   session's token acting for a user goes only to the identity provider that issued it, to be
   exchanged. The exchanged token goes to the service only if its `aud` names the audience the node
-  pinned. tresor overwrites its copies once the grant arrives. That is best effort: transport
+  pinned. The exception is the operator's to make: with `EXCHANGE 'none'` the session's own token goes
+  to the service as it is, if it names `EXCHANGE_AUDIENCE` and is from the node's own issuer. Until it
+  expires it opens the nodes as the user, to the service too, at the API address
+  its discovery names. Neither the service nor its discovery can turn this on. tresor overwrites its copies once the grant arrives. That is best effort: transport
   buffers are not in its hands.
 
 ## Certificates

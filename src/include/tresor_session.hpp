@@ -23,6 +23,9 @@ namespace tresor {
 //! SESSION_GRANT_WAIT's default, at ATTACH and at act_for_sessions() alike (specs/008, 015).
 constexpr int64_t DEFAULT_GRANT_WAIT_SECONDS = 10;
 
+//! Where a delegation grant is asked for.
+constexpr const char *DELEGATIONS_PATH = "/v1/delegations";
+
 //! How the session logged in; `browser` and `device` are people, the rest services.
 //! `page`: a web page's access token, handed over (specs/043).
 enum class LoginFlow : uint8_t {
@@ -37,6 +40,13 @@ enum class LoginFlow : uint8_t {
 };
 
 string LoginFlowName(LoginFlow flow);
+
+//! EXCHANGE: how a node acting for sessions gets the token it trades for a grant. NONE (specs/063): the session's own
+//! token, sent as it is - only ever by the operator's word, for that token opens the node's doors.
+enum class ExchangeKind : uint8_t { TOKEN_EXCHANGE, ON_BEHALF_OF, NONE };
+
+//! As EXCHANGE spells it.
+string ExchangeKindName(ExchangeKind kind);
 
 //! What the attach resolved: the service's discovery and the issuer chosen from it.
 struct ServiceInfo {
@@ -112,8 +122,8 @@ public:
 
 	//! Exchange a token someone presented to this node for one meant for the service (specs/008): at the
 	//! session's own IdP, as its own client. Only a client_credentials login can. No lock held across the
-	//! network. The subject token never reaches an error.
-	oidc::TokenSet ExchangeForService(const string &subject_token, bool on_behalf_of, const string &scope,
+	//! network. The subject token never reaches an error. ExchangeKind::NONE has nothing to exchange: refused.
+	oidc::TokenSet ExchangeForService(const string &subject_token, ExchangeKind exchange, const string &scope,
 	                                  const string &audience);
 	//! The `aud` of the session's own access token (renewed first if due); `is_jwt` false for an opaque one.
 	//! The token itself never leaves the session.

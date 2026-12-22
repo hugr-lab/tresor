@@ -68,7 +68,7 @@ SET acl_stub_session = '';
 statement error
 CALL corp.act_for_sessions(exchange := 'saml');
 ----
-EXCHANGE is 'token_exchange' or 'on_behalf_of'
+EXCHANGE is 'token_exchange', 'on_behalf_of' or 'none'
 
 statement error
 CALL corp.act_for_sessions(exchange := 'on_behalf_of');

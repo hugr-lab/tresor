@@ -128,7 +128,7 @@ CALL corp.act_for_sessions();   -- the options below, in lowercase: exchange := 
 - A session opened before it gets no grant: it ends, and the next one does.
 
 When a user's acl session opens, tresor:
-1. exchanges the session's token at the identity provider for one meant for the service;
+1. exchanges the session's token at the identity provider for one meant for the service (not with `EXCHANGE 'none'`);
 2. trades that token for a delegation grant;
 3. uses the grant for what the session's statements do in the user's name:
    - `corp.secrets()`;
@@ -154,12 +154,26 @@ grant failed, lookups in the user's context find nothing and explicit calls fail
 | Option | Default | |
 | --- | --- | --- |
 | `ACT_FOR_SESSIONS` | `false` | act for duckdb-acl's sessions |
-| `EXCHANGE` | `'token_exchange'` | `'token_exchange'` (RFC 8693: Keycloak, Okta, …) or `'on_behalf_of'` (Entra) |
+| `EXCHANGE` | `'token_exchange'` | `'token_exchange'` (RFC 8693: Keycloak, Okta, …), `'on_behalf_of'` (Entra) or `'none'` (the session's own token, below) |
 | `EXCHANGE_SCOPE` | — | the scope asked for; required for `on_behalf_of` (`api://…/.default`) |
-| `EXCHANGE_AUDIENCE` | the discovery's | the audience users' tokens are exchanged for; without it, the discovery's is accepted only if the node's own token carries it |
+| `EXCHANGE_AUDIENCE` | the discovery's | the audience users' tokens are exchanged for; without it, the discovery's is accepted only if the node's own token carries it. With `'none'`: the audience a session's token must name to be sent; required |
 | `SESSION_GRANT_WAIT` | `10` | seconds a call through a session's grant waits for it |
 
-The identity provider must allow the node's client to exchange tokens. In Keycloak (standard token
+**`EXCHANGE 'none'`** sends the session's own token to the service, with no exchange at the identity provider:
+
+```sql
+ATTACH 'tresor:secrets.example' AS corp (SECRET node, ACT_FOR_SESSIONS true,
+    EXCHANGE 'none', EXCHANGE_AUDIENCE '<the nodes audience>');
+```
+
+- The service must be configured to take tokens for the nodes' audience; otherwise it answers 401 and the session
+  gets no grant.
+- The node needs no client at the identity provider, so a `managed_identity` login can act too.
+- That token opens the nodes as the user until it expires, so use it only with a service you trust as you trust the
+  nodes. It goes to the API address the service's discovery names. It is sent only when the operator writes `'none'`, and only if it is a JWT that names `EXCHANGE_AUDIENCE`
+  and comes from the issuer the node logs in with.
+
+With the other two, the identity provider must allow the node's client to exchange tokens. In Keycloak (standard token
 exchange):
 - set `standard.token.exchange.enabled` on the node's client;
 - give the users' client an audience mapper that names the node's client;
