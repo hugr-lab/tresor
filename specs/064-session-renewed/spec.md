@@ -1,6 +1,6 @@
 # Spec 064: a session's renewed token
 
-- **Status**: accepted
+- **Status**: implemented
 - **Date**: 2026-12-22
 - **Author**: hugr lab
 - **Asked by**: duckdb-acl spec 229; found live on AKS with Entra (hugr-platform spec 033). The owner approved the plan
@@ -69,7 +69,16 @@ a new session would.
 - a close during a renewal and a renewal during the first exchange: the service holds no grant too many;
 - a renewal of a session never heard of; no token or grant in the log.
 
-`actor.test`: a refused grant refuses the lookup. duckdb-acl's e2e covers the door and Entra.
+`actor.test`: a refused grant refuses the lookup.
+
+Live, by duckdb-acl's e2e on 2026-12-22 with tresor-server v0.11.3:
+- **Keycloak**: a session past its first token, a renewal in time and after the end, a read while renewing, the refusal
+  over quack.
+- **Entra on AKS**, Flight sessions: the exchange and the revoke fell inside a long read, which ended whole; after the
+  first token's end the renewed session read on, and the other was refused until it sent a new token. The node's own
+  secrets worked throughout; no token in the logs.
+- **Not tested live**: a pool acting for a person across a renewal, quack on Entra, the `renewed` audit event at a
+  collector, and whether that long read repeated a call after a 401.
 
 ## Alternatives considered
 
