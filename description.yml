@@ -4,7 +4,7 @@
 extension:
   name: tresor
   description: "Your company login, your role's secrets: S3, Postgres, APIs and more from a secrets service, with nothing on the laptop."
-  version: "0.3.1"
+  version: "0.3.2"
   language: "C++"
   build: "cmake"
   license: "MIT"

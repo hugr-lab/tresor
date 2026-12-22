@@ -7,6 +7,12 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-22
+
+For DuckDB v2.0.1. On a duckdb-acl node it needs duckdb-acl with the `acl_connection` contract 6 (duckdb-ext-common
+v0.22.0, duckdb-acl e6b2ff5 or later) and an acl-otel built for it (acl-otel #69); an acl on contract 5 refuses it.
+Neither is in the community repository: they reach a node, with tresor, through hugr-node.
+
 ### Added
 
 - **`EXCHANGE 'none'`** (specs/063), beside `token_exchange` and `on_behalf_of`, at `ATTACH` and
@@ -306,7 +312,8 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/hugr-lab/tresor/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/hugr-lab/tresor/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hugr-lab/tresor/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hugr-lab/tresor/compare/v0.1.1...v0.2.0
