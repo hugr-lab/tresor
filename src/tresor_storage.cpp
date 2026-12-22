@@ -697,16 +697,20 @@ Caller TresorSecretStorage::CallerFor(optional_ptr<ClientContext> context, Calle
 		                 "as its user) - nothing is served without one";
 		return caller;
 	}
-	caller.grant = acting->GrantFor(view.session_id, context, why);
+	bool over = false;
+	caller.grant = acting->GrantFor(view.session_id, context, why, over);
 	if (caller.grant.empty()) {
+		// the session had the user's secrets and its grant is over: said, for any session (specs/064) - "no match"
+		// would send duckdb to another storage's secret, or to the path without one
+		caller.fail_closed = caller.fail_closed || (over && purpose == CallerPurpose::USE);
 		caller.refused = why.empty() ? "this acl session has no delegation grant" : why;
 		return caller;
 	}
-	// a 401 on the grant, wherever it surfaces (a lookup, a write, a management call): the session's
-	// view goes, and the session gets nothing more
-	auto rejected = caller;
-	caller.rejected = [this, rejected]() {
-		GrantRejected(rejected);
+	// a 401 on the grant, wherever it surfaces (a lookup, a write, a management call): the call goes on with the
+	// grant that replaced it, or the session's view goes with it
+	auto acl_session = view.session_id;
+	caller.rejected = [this, acl_session, context](const string &grant, string &why) {
+		return GrantRejected(acl_session, grant, context, why);
 	};
 	return caller;
 }
@@ -715,17 +719,20 @@ Caller TresorSecretStorage::CallerOf(optional_ptr<CatalogTransaction> transactio
 	return CallerFor(transaction ? transaction->context : nullptr, purpose);
 }
 
-void TresorSecretStorage::GrantRejected(const Caller &caller) {
+string TresorSecretStorage::GrantRejected(const string &acl_session, const string &grant,
+                                          optional_ptr<ClientContext> context, string &why) {
 	shared_ptr<TresorActor> acting;
 	{
 		lock_guard<mutex> guard(lock);
 		acting = actor;
-		acl_views.erase(caller.acl_session);
-		acting_views.erase(caller.acl_session);
 	}
-	if (acting && !caller.IsNode()) {
-		acting->Rejected(caller.acl_session);
+	auto newer = acting ? acting->Rejected(acl_session, grant, context, why) : string();
+	if (newer.empty()) {
+		lock_guard<mutex> guard(lock);
+		acl_views.erase(acl_session);
+		acting_views.erase(acl_session);
 	}
+	return newer;
 }
 
 void TresorSecretStorage::ForgetSession(const string &acl_session) {
@@ -917,10 +924,7 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 				view.failed_at = NowSeconds();
 				return view.descriptors;
 			}
-			if (caller.fail_closed) {
-				throw; // the grant was refused (marked by the call): the user's context is refused
-			}
-			return vector<Descriptor>(); // the grant was refused (marked by the call): this session gets nothing
+			throw; // the grant was refused (marked by the call): the user's context is refused, not "no match"
 		} catch (std::exception &ex) {
 			string cause = caller.fail_closed ? ErrorData(ex).RawMessage() : string();
 			bool none = false;
@@ -1024,10 +1028,7 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		response = caller.Call("GET", "/v1/secrets/" + Encode(d.name));
 	} catch (PermissionException &ex) {
 		audited.Failed(ex);
-		if (caller.IsNode() || caller.fail_closed) {
-			throw; // the node's own, or the user's context of an acting session (specs/061): refused, not "no match"
-		}
-		return nullptr; // the service refused the session's grant (marked by the call): a lookup finds nothing
+		throw; // the node's own, or the session's grant refused (marked by the call): refused, not "no match"
 	} catch (std::exception &ex) {
 		audited.Failed(ex);
 		if (failed_status && ErrorData(ex).Type() == ExceptionType::INVALID_INPUT) {
@@ -1186,7 +1187,7 @@ SecretMatch TresorSecretStorage::LookupSecret(const string &path, const string &
 	shared_ptr<View> view;
 	vector<Descriptor> list;
 	try {
-		list = Snapshot(caller, view); // throws in the user's context of an acting session (specs/061)
+		list = Snapshot(caller, view); // throws in the user's context (specs/061, 064)
 	} catch (std::exception &) {
 		refusal();
 		throw;
@@ -1245,11 +1246,11 @@ vector<SecretEntry> TresorSecretStorage::AllSecrets(optional_ptr<CatalogTransact
 	vector<Descriptor> list;
 	vector<SecretEntry> out;
 	try {
-		// never throws: duckdb_secrets() must work while a service is down - an acting session's statement that
-		// cannot list lists nothing here (a listing sends duckdb nowhere else)
+		// never throws: duckdb_secrets() must work while a service is down or a session's grant is over - a session's
+		// statement that cannot list lists nothing here (a listing sends duckdb nowhere else)
 		list = Snapshot(caller, view);
 	} catch (std::exception &) {
-		if (!caller.fail_closed) {
+		if (caller.IsNode()) {
 			throw;
 		}
 		return out;
@@ -1481,10 +1482,14 @@ Audited TresorSecretStorage::Audit(const string &kind, const Caller &caller, opt
 
 string TresorSecretStorage::ServiceName(const Caller &caller, const string &name) {
 	shared_ptr<View> view;
-	for (auto &d : Snapshot(caller, view)) {
-		if (StringUtil::CIEquals(d.name, name)) {
-			return d.name;
+	try {
+		for (auto &d : Snapshot(caller, view)) {
+			if (StringUtil::CIEquals(d.name, name)) {
+				return d.name;
+			}
 		}
+	} catch (PermissionException &) {
+		// the session's grant refused while listing: the caller's own request meets the refusal, and records it
 	}
 	return CanonicalName(name);
 }

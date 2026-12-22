@@ -45,7 +45,9 @@ On a duckdb-acl node, tresor decides per statement, by what acl publishes on its
 - **A lookup gets the user's own secrets only where both hold:** acl marks the connection the user's context (a call
   an administrator wrote in `acl_user_call`, or a reader granted `AS USER`, duckdb-acl spec 207), and the catalog acts
   for sessions. There it goes through the grant, or gets nothing. It never falls back to the node, whether the grant
-  is pending, failed or revoked, or the user has none (a native user, a user of another identity provider).
+  is pending, failed or revoked, or the user has none (a native user, a user of another identity provider). Once a
+  session's grant is over (expired, or refused by the service), its lookups there are errors, not "no match"
+  (specs/064).
 - **Every other lookup is the node's, as for any client.** That covers a door's connection, DuckLake's data files,
   attached sources, a reader granted the ordinary way, and a catalog that does not act for sessions. The session stays
   on tresor's events and the statement's trace goes to the service, so the service's log joins acl's audit, which

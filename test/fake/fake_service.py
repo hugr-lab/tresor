@@ -337,6 +337,7 @@ NODE_TOKENS = {
     "node-token-slow": {"subject": "alice", "roles": ["role:analysts"], "create": False},  # exchanged after 3 s
     "node-token-mallory": {"subject": "mallory", "roles": [], "create": False},  # exchanged for payroll-api
     "node-token-stranger": {"subject": "stranger", "roles": [], "create": False},  # specs/063: exchanged, then refused
+    "node-token-gina": {"subject": "gina", "roles": ["role:analysts"], "create": False},  # specs/064: whoami is slow
     "node-token-frank": {"subject": "frank", "roles": ["role:analysts"], "create": False},  # specs/048: another user
 }
 REFUSED_NODE_TOKEN = "node-token-dave"  # the IdP refuses to exchange it
@@ -1157,6 +1158,12 @@ class Handler(BaseHTTPRequestHandler):
         identity, actor = self.effective()
         if identity is None:
             return
+        if rest == "/v1/whoami" and identity["subject"] == "gina":
+            # specs/064: slow, and the grant judged at the end - one replaced and revoked meanwhile is a 401
+            time.sleep(3)
+            identity, actor = self.effective()
+            if identity is None:
+                return
         if rest == "/v1/whoami":
             self.send(200, {"issuer": self.base() + "/idp", "subject": identity["subject"],
                             **({"name": identity["name"]} if identity.get("name") else {}), "roles": identity["roles"],

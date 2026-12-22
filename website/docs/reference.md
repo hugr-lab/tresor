@@ -28,7 +28,7 @@ before tresor sees the path.
 | `EXCHANGE` | `'token_exchange'`, `'on_behalf_of'`, `'none'` | `'token_exchange'` | With `ACT_FOR_SESSIONS`: RFC 8693, Entra's On-Behalf-Of, or the session's own token sent as it is ([Concepts](./concepts.md#on-a-duckdb-acl-node)). |
 | `EXCHANGE_SCOPE` | text | — | With `ACT_FOR_SESSIONS`: the scope asked for. Required with `on_behalf_of` (`api://…/.default`), refused with `none`. |
 | `EXCHANGE_AUDIENCE` | text | the discovery's `audience`, when the node's own token is issued for it | With `ACT_FOR_SESSIONS`: the audience users' tokens are exchanged for. Required when the discovery sets `audience_parameter`; ignored with `on_behalf_of` (its scope decides). Required with `none`: the audience a session's token must name to be sent. |
-| `SESSION_GRANT_WAIT` | seconds, 0 to 600 | `10` | With `ACT_FOR_SESSIONS`: how long a call through a session's delegation grant waits for it. |
+| `SESSION_GRANT_WAIT` | seconds, 0 to 600 | `10` | With `ACT_FOR_SESSIONS`: how long a call through a session's delegation grant waits for it, from the session's open or its token's renewal. |
 
 ## The `tresor` secret: a service's login
 
@@ -203,7 +203,7 @@ With `tresor_audit_level` other than `off` and DuckDB's logging on for the `tres
 | `dynamic` | the secret is generated per caller |
 | `target` | `grant` / `revoke`: the `role:` or `group:` principal |
 | `duration_us` | the service calls' time; NULL when none was made |
-| `detail` | what kind of event within its `kind`: for `login` e.g. `remembered`, `web_login`, `web_token`, `act_for_sessions`, `resumed`, `resumed_other`; for `logout` `logoff` or `logoff_revoked` (none at DETACH); for `session_grant` `obtained`, `failed`, `revoked`, `rejected`, `expired` |
+| `detail` | what kind of event within its `kind`: for `login` e.g. `remembered`, `web_login`, `web_token`, `act_for_sessions`, `resumed`, `resumed_other`; for `logout` `logoff` or `logoff_revoked` (none at DETACH); for `session_grant` `obtained`, `renewed` (made with the session's newer token), `failed`, `revoked`, `rejected`, `expired` |
 | `seq` | per instance, increasing, in delivery order |
 
 The same events reach an exporter through the `tresor_audit` contract (acl-otel), with the same fields.

@@ -16,6 +16,8 @@
 // What duckdb-acl does for the acl_connection contract, reduced to what tresor's tests steer (specs/008):
 //
 //   SELECT acl_stub_open('s1', '<token>', '<issuer>', 300);   -- the observers' OnSessionOpen
+//   SELECT acl_stub_renew('s1', '<newer token>', '<issuer>', 300);
+//                                                              -- the observers' OnSessionRenewed (ACLC 6)
 //   SET acl_stub_session = 's1';                               -- the next statements run under s1
 //   SELECT acl_stub_close('s1', 'client');                     -- the observers' OnSessionClose
 //   SELECT acl_stub_stamp(99);                                 -- the connection state of another contract
@@ -224,6 +226,8 @@ shared_ptr<acl::AclSessionHooks> Hooks(ExpressionState &state) {
 }
 
 //! acl_stub_open(session_id, token, issuer, expires_in; 0 = none): every observer's OnSessionOpen; the count called.
+//! acl_stub_renew, of the same arguments: every observer's OnSessionRenewed (ACLC 6).
+template <bool RENEW>
 void OpenFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto hooks = Hooks(state);
 	for (idx_t row = 0; row < args.size(); row++) {
@@ -244,7 +248,11 @@ void OpenFun(DataChunk &args, ExpressionState &state, Vector &result) {
 		info.expires_at = expires_in == 0 ? 0 : info.opened_at + expires_in;
 		int64_t called = 0;
 		for (auto &observer : hooks->Observers()) {
-			observer->OnSessionOpen(info, token);
+			if (RENEW) {
+				observer->OnSessionRenewed(info, token);
+			} else {
+				observer->OnSessionOpen(info, token);
+			}
 			called++;
 		}
 		result.SetValue(row, Value::BIGINT(called));
@@ -378,9 +386,13 @@ void AclStubExtension::Load(ExtensionLoader &loader) {
 	}
 	loader.RegisterFunction(last_set);
 	ScalarFunction open(Identifier("acl_stub_open"), {text, text, text, LogicalType::BIGINT}, LogicalType::BIGINT,
-	                    OpenFun);
+	                    OpenFun<false>);
 	open.SetStability(FunctionStability::VOLATILE);
 	loader.RegisterFunction(open);
+	ScalarFunction renew(Identifier("acl_stub_renew"), {text, text, text, LogicalType::BIGINT}, LogicalType::BIGINT,
+	                     OpenFun<true>);
+	renew.SetStability(FunctionStability::VOLATILE);
+	loader.RegisterFunction(renew);
 	ScalarFunction close(Identifier("acl_stub_close"), {text, text}, LogicalType::BIGINT, CloseFun);
 	close.SetStability(FunctionStability::VOLATILE);
 	loader.RegisterFunction(close);

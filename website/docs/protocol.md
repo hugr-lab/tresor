@@ -717,7 +717,8 @@ body:
   token opens those servers as the user.
 - **Lifetime.** A grant may outlive the user's token, because a session outlives an access token.
   The service caps `ttl`. A server asks for the session's remaining lifetime and revokes the grant
-  when the session ends (non-normative).
+  when the session ends. When the user brings it a newer token, it makes a new grant with that one,
+  then revokes the old (non-normative).
 - **Using it.** From then on the server calls with its own token **and** `Delegation: <id>`. The
   service applies the rules above and audits both identities. `whoami` answers the user, with
   `actor` set to the server's `client:` principal, and `permissions.create` is what the user may
@@ -731,7 +732,7 @@ body:
   - `DELETE /v1/delegations?actor=client:…&subject=subject:…` is **central revocation**. An admin
     revokes every grant matching the filters (at least one filter is required). Any other caller
     revokes the grants made for themselves, which ends every session a server holds for them. It
-    answers `{"revoked": n}`.
+    answers `{"revoked": n}`. It does not keep the user out: a newer token of theirs makes a new grant.
   - A grant is a bearer credential: never logged.
 
 ## Tracing
