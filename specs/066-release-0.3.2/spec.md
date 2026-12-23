@@ -1,6 +1,6 @@
 # Spec 066: tresor 0.3.2 - sessions on a node, on Entra too
 
-- **Status**: accepted
+- **Status**: released (tag v0.3.2 on 41e3b12, 2026-12-22); publishing to community in progress
 - **Date**: 2026-12-22
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-22), who chose the number 0.3.2 and publishing to community.
@@ -19,8 +19,8 @@ refuses it. Both reach a node, with tresor, through hugr-node. Without duckdb-ac
 ## The gate
 
 - Live, by the duckdb-acl session on 2026-12-22, on AKS with Entra and on Keycloak: specs/063 and 064. For specs/065
-  Entra only, with tresor-server's spec 054 built from its branch: a tresor-server that takes a service's token is not
-  released yet.
+  Entra only, with tresor-server's spec 054 built from its branch, released the same day as
+  tresor-server v0.11.4.
 - CI (macOS and the real duckdb-acl included) and the Distribution build green on the tagged commit.
 
 ## Steps
