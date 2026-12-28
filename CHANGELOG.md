@@ -7,6 +7,10 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-28
+
+For DuckDB v2.0.1. On a duckdb-acl node it needs what 0.3.2 does: the `acl_connection` contract 6.
+
 ### Changed
 - What tresor keeps in memory (lists of secrets, material, variables, computed values, audit events waiting for a sink)
   is counted in DuckDB's buffer pool: `duckdb_memory()` shows it under `EXTENSION`, and it is part of `memory_limit`
@@ -321,7 +325,8 @@ The first release, with DuckDB 2.0.0. The protocol `duckdb-secrets/1` is version
 - **Pipelines** in the docs: a job logs in as a service identity, a recipe per executor (Kubernetes,
   GitHub Actions, Azure, a key, a client secret, a token) and dbt-duckdb's profile (specs/026).
 
-[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/hugr-lab/tresor/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/hugr-lab/tresor/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/hugr-lab/tresor/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/hugr-lab/tresor/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hugr-lab/tresor/compare/v0.2.0...v0.3.0
