@@ -65,7 +65,14 @@ either: a lookup does not fail because `memory_limit` is reached.
 does not grow when they are read again, and is 0 after `DETACH`; a session's list goes with the session; with an audit
 sink the delivered events are given back (that they are counted while they wait is not tested).
 
-The allocator has no test: on macOS both copies are the system's `malloc`, and the difference shows only on Linux.
+The allocator has no automated test. On macOS both copies are the system's `malloc`. On Linux it was measured with
+jemalloc's own statistics (`DUCKDB_JE_MALLOC_CONF=stats_print:true`; linux_arm64, DuckDB v2.0.1), requests served over
+3000 calls of `tresor_version()`:
+
+| | the extension's jemalloc | duckdb's |
+| --- | --- | --- |
+| 0.3.2 | 3002 | 55,564 |
+| with this change | 2 (its own start) | 58,564 |
 
 ## Alternatives considered
 
