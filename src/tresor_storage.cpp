@@ -361,14 +361,18 @@ string ProblemType(const string &body) {
 	return Str(doc.Root(), "type");
 }
 
-//! A buffer of material: zeroed whenever it is freed, a growth's old buffer too.
+//! A buffer of material, from duckdb's allocator: zeroed whenever it is freed, a growth's old buffer too.
+data_ptr_t Allocate(PrivateAllocatorData *, idx_t size) {
+	return Allocator::DefaultAllocator().AllocateData(size);
+}
+
 void WipeAndFree(PrivateAllocatorData *, data_ptr_t pointer, idx_t size) {
 	std::fill(pointer, pointer + size, data_t(0));
-	Allocator::DefaultFree(nullptr, pointer, size);
+	Allocator::DefaultAllocator().FreeData(pointer, size);
 }
 
 data_ptr_t WipeAndReallocate(PrivateAllocatorData *, data_ptr_t pointer, idx_t old_size, idx_t size) {
-	auto grown = Allocator::DefaultAllocate(nullptr, size);
+	auto grown = Allocate(nullptr, size);
 	if (grown) {
 		memcpy(grown, pointer, MinValue(old_size, size));
 		WipeAndFree(nullptr, pointer, old_size);
@@ -387,6 +391,19 @@ secret_deserializer_t DeserializerOf(DatabaseInstance &db, const Identifier &typ
 	return nullptr;
 }
 
+idx_t WeightOf(const Descriptor &d) {
+	return sizeof(Descriptor) + d.name.size() + d.type.size() + d.provider.size() + BytesOf(d.scope) +
+	       d.comment.size() + d.owner.size() + BytesOf(d.permissions) + d.updated_at.size() + d.version.size();
+}
+
+idx_t WeightOf(const KeyValueSecret &secret) {
+	idx_t bytes = sizeof(KeyValueSecret) + BytesOf(secret.GetScope());
+	for (auto &entry : secret.secret_map) {
+		bytes += BytesOf(entry.first.GetIdentifierName()) + BytesOf(entry.second);
+	}
+	return bytes;
+}
+
 //! The served secret as its type's own class (specs/032): an extension that registers a type with a deserializer
 //! of its own (bigquery: BigquerySecret) casts what a lookup finds to that class. The key-value secret is read back
 //! through that deserializer, as DuckDB reads a secret its type serialized itself - in memory only, every buffer
@@ -396,7 +413,7 @@ unique_ptr<const BaseSecret> AsType(secret_deserializer_t deserialize, unique_pt
 	if (!deserialize || !key_value) {
 		return secret;
 	}
-	Allocator wiping(Allocator::DefaultAllocate, WipeAndFree, WipeAndReallocate, nullptr);
+	Allocator wiping(Allocate, WipeAndFree, WipeAndReallocate, nullptr);
 	MemoryStream stream(wiping);
 	unique_ptr<const BaseSecret> typed;
 	try {
@@ -580,8 +597,19 @@ vector<Descriptor> FetchDescriptors(const Caller &caller) {
 
 TresorSecretStorage::TresorSecretStorage(DatabaseInstance &db_p, const string &name, int64_t offset,
                                          weak_ptr<TresorAudit> audit_p)
-    : SecretStorage(name, offset), db(db_p), audit(std::move(audit_p)) {
+    : SecretStorage(name, offset), db(db_p), pool(PoolOf(db_p)), audit(std::move(audit_p)) {
 	persistent = true; // the secrets live in the service
+}
+
+void TresorSecretStorage::View::List(shared_ptr<BufferPool> pool, vector<Descriptor> fresh) {
+	idx_t bytes = 0;
+	for (auto &d : fresh) {
+		bytes += WeightOf(d);
+	}
+	descriptors = std::move(fresh);
+	descriptors_held = PoolBytes(std::move(pool), bytes);
+	listed_at = NowSeconds();
+	listed = true;
 }
 
 void TresorSecretStorage::Activate(shared_ptr<TresorSession> session_p, vector<Descriptor> initial,
@@ -590,9 +618,7 @@ void TresorSecretStorage::Activate(shared_ptr<TresorSession> session_p, vector<D
 	session = std::move(session_p);
 	actor = std::move(actor_p);
 	node = make_shared_ptr<View>();
-	node->descriptors = std::move(initial);
-	node->listed_at = NowSeconds();
-	node->listed = true;
+	node->List(pool, std::move(initial));
 	acl_views.clear();
 	acting_views.clear();
 }
@@ -905,9 +931,7 @@ vector<Descriptor> TresorSecretStorage::Snapshot(const Caller &caller, shared_pt
 				continue; // the caches were emptied meanwhile (another login): this answer is not the view's
 			}
 			if (generation == started) {
-				view.descriptors = std::move(fresh);
-				view.listed_at = NowSeconds();
-				view.listed = true;
+				view.List(pool, std::move(fresh));
 			} else if (!view.listed) {
 				// a write meanwhile, and nothing listed yet: this list is served to this lookup, not kept - the
 				// view's empty one would answer "no match"
@@ -979,10 +1003,8 @@ vector<Descriptor> TresorSecretStorage::Refresh(const Caller &caller) {
 	// emptied meanwhile (a logoff, another login): the list is the previous login's - answered to this call, which
 	// asked as it, but never cached for the next one
 	if (view && Serves(caller, *view) && epoch == started_epoch) {
-		view->descriptors = fresh;
-		view->listed_at = NowSeconds();
+		view->List(pool, fresh);
 		view->failed_at = 0;
-		view->listed = true;
 	}
 	return fresh;
 }
@@ -1134,6 +1156,7 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 			secret->redact_keys.insert(Identifier(redact));
 		}
 	}
+	auto bytes = WeightOf(*secret); // before its type's own class takes it, which says nothing of its size
 	auto deserialize = DeserializerOf(db, secret->GetType());
 	auto served = AsType(deserialize, std::move(secret));
 	// how long this material may be served: a static secret a few minutes (or until its version changes),
@@ -1158,6 +1181,7 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 		material.secret = served->Clone();
 		material.typed = deserialize != nullptr;
 		material.operations = declared;
+		material.held = PoolBytes(pool, sizeof(Material) + bytes);
 		view.materials[d.name] = std::move(material);
 	}
 	return served;
@@ -1340,10 +1364,15 @@ bool TresorSecretStorage::VariableOf(const Caller &caller, const string &name, s
 	{
 		lock_guard<mutex> guard(lock);
 		if (Serves(caller, *view)) {
+			// expired ones go now, as material does
+			for (auto it = view->variables.begin(); it != view->variables.end();) {
+				it = it->second.valid_until <= now ? view->variables.erase(it) : std::next(it);
+			}
 			if (valid_until > now) {
 				auto &entry = view->variables[name];
 				entry.value = value;
 				entry.valid_until = valid_until;
+				entry.held = PoolBytes(pool, sizeof(CachedVariable) + BytesOf(name) + value.size());
 			} else {
 				view->variables.erase(name);
 			}

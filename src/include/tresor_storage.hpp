@@ -6,6 +6,7 @@
 
 #include "tresor_actor.hpp"
 #include "tresor_events.hpp"
+#include "tresor_memory.hpp"
 #include "tresor_session.hpp"
 
 #include "secret_compute.hpp"
@@ -129,6 +130,7 @@ private:
 	struct CachedVariable {
 		string value;
 		int64_t valid_until = 0;
+		PoolBytes held;
 	};
 	struct Material {
 		string version;
@@ -138,6 +140,7 @@ private:
 		bool typed = false; // its type was registered when fetched: already of the type's class (specs/032)
 		//! specs/048, 050: the params only a mint serves, each with the operation its value names (mint+<operation>://)
 		vector<std::pair<string, string>> operations;
+		PoolBytes held;
 	};
 	//! A computed value the service let the caller reuse (specs/048: `cache_ttl`).
 	struct MintCached {
@@ -146,12 +149,17 @@ private:
 		int64_t valid_until = 0;
 		uint64_t order = 0;
 		unique_ptr<secret_compute::ComputedValue> value; // wiped when it goes
+		PoolBytes held;
 	};
 	//! What one caller sees: the node, one acl session, or one statement of a session a pool acts in (specs/061) -
-	//! never shared between them.
+	//! never shared between them. What it keeps is counted in duckdb's pool, entry by entry (specs/067).
 	struct View {
+		//! The list just fetched, in place of the one before.
+		void List(shared_ptr<BufferPool> pool, vector<Descriptor> fresh);
+
 		mutex fetch_lock; // one list refresh at a time; others go on with the list they have
 		vector<Descriptor> descriptors;
+		PoolBytes descriptors_held;
 		int64_t listed_at = 0;
 		int64_t failed_at = 0;
 		bool listed = false;     // a view never listed waits for its first list instead of matching nothing
@@ -192,6 +200,7 @@ private:
 	Caller CallerOf(optional_ptr<CatalogTransaction> transaction, CallerPurpose purpose);
 
 	DatabaseInstance &db;                // the instance whose secret manager owns this storage
+	shared_ptr<BufferPool> pool;         // the instance's: what the views keep is counted there
 	weak_ptr<TresorAudit> audit;         // the instance's: it goes with the ObjectCache, before this storage
 	mutex lock;                          // the state below, and every view's list and materials
 	unordered_set<string> refusals_told; // acl sessions whose lookup refusal was audited (once each)

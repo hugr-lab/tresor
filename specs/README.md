@@ -84,3 +84,4 @@ Research and thinking-out-loud live in the local, gitignored `design/` folder.
 | [064](064-session-renewed/spec.md) | a session's renewed token - a new grant replaces the old one, and a session whose grant is over is told so (duckdb-acl spec 229, ACLC 6) | implemented |
 | [065](065-grants-for-services/spec.md) | a delegation grant for a service's session, as for a person's | implemented |
 | [066](066-release-0.3.2/spec.md) | tresor 0.3.2 - acting for sessions with the session's own token, renewed tokens, a service's session (specs/063-065) | released |
+| [067](067-memory/spec.md) | memory - duckdb's allocator instead of the extension's copy, tresor's caches counted in duckdb's pool | implemented |

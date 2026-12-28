@@ -10,6 +10,7 @@
 #pragma once
 
 #include "tresor_audit.hpp"
+#include "tresor_memory.hpp"
 
 #include "duckdb/common/atomic.hpp"
 #include "duckdb/common/mutex.hpp"
@@ -30,6 +31,8 @@ struct ServiceResponse;
 
 //! What `tresor_audit_level` lets into duckdb's log: nothing, refusals and failures, or everything.
 enum class AuditLevel : uint8_t { OFF, DENIED, ALL };
+
+class QueuedEvents;
 
 //! The instance's audit: the contract's registry (reached at LOAD), the delivery to its sinks (started at
 //! the first event anyone listens for), counters, and the log level. Held in the ObjectCache, so it goes
@@ -71,6 +74,7 @@ private:
 	mutex lock; // seq, delivery, stopped
 	int64_t seq = 0;
 	unique_ptr<ext_common::Delivery<TresorAuditEvent>> delivery;
+	shared_ptr<QueuedEvents> queued; // made with the delivery
 	bool stopped = false;
 };
 

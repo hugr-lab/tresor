@@ -10,6 +10,7 @@
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/config.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/storage/buffer/buffer_pool.hpp"
 
 // What tresor did (specs/011), for the contract's sinks and duckdb's log. Nothing here sees material,
 // tokens, session handles or grant ids: the events are made of names, codes and tresor's own words.
@@ -130,6 +131,34 @@ bool IsLowerHex(const string &text, idx_t from, idx_t count) {
 
 } // namespace
 
+//! What the events waiting for the sinks weigh, counted in duckdb's pool (specs/067): the last sink of the delivery,
+//! so an event is given back once the others were told.
+class QueuedEvents : public ext_common::Sink<TresorAuditEvent> {
+public:
+	explicit QueuedEvents(DatabaseInstance &db) : pool(PoolOf(db)) {
+	}
+	void OnEvent(const TresorAuditEvent &event) override {
+		Count(-WeightOf(event));
+	}
+	void Count(int64_t bytes) {
+		pool->UpdateUsedMemory(MemoryTag::EXTENSION, bytes);
+	}
+	//! By sizes, never capacities: the same when the event is queued and when it is delivered.
+	static int64_t WeightOf(const TresorAuditEvent &event) {
+		idx_t bytes = sizeof(TresorAuditEvent);
+		for (auto text : {&event.kind, &event.outcome, &event.reason_code, &event.reason, &event.service, &event.host,
+		                  &event.login, &event.principal, &event.user, &event.acl_session, &event.actor,
+		                  &event.actor_session, &event.correlation_id, &event.traceparent, &event.secret,
+		                  &event.secret_type, &event.target, &event.detail}) {
+			bytes += text->size();
+		}
+		return int64_t(bytes);
+	}
+
+private:
+	shared_ptr<BufferPool> pool;
+};
+
 TresorAudit::TresorAudit(DatabaseInstance &db_p) : db(db_p) {
 	// the registry is reached by Get, not here: this runs under the ObjectCache's lock, which Reach takes too
 }
@@ -207,11 +236,22 @@ void TresorAudit::Emit(TresorAuditEvent event, optional_ptr<ClientContext> conte
 				if (!delivery) {
 					// the thread starts with the first event anyone listens for: a laptop without acl-otel runs none
 					auto registry = hooks;
+					auto last = make_shared_ptr<QueuedEvents>(db);
 					delivery = make_uniq<ext_common::Delivery<TresorAuditEvent>>(
-					    QUEUE_CAPACITY, [registry]() { return registry->Sinks(); },
+					    QUEUE_CAPACITY,
+					    [registry, last]() {
+						    auto sinks = registry->Sinks();
+						    sinks.push_back(last);
+						    return sinks;
+					    },
 					    [registry](const string &what) { registry->GetCounters().Add("tresor.audit." + what, {}); });
+					queued = std::move(last);
 				}
-				delivery->Push(std::move(event));
+				auto weight = QueuedEvents::WeightOf(event);
+				queued->Count(weight);
+				if (!delivery->Push(std::move(event))) {
+					queued->Count(-weight); // dropped: the queue is full
+				}
 			}
 		}
 		if (logged) {
