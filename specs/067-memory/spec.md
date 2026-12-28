@@ -55,14 +55,15 @@ either: a lookup does not fail because `memory_limit` is reached.
 
 - `std::string` and the standard containers take memory from the process's `new`, the same one duckdb's own use. Only
   their size is counted.
-- Requests in flight, logins with their tokens, and sessions' grants are not caches; they are small and not counted.
+- Requests in flight, logins with their tokens, sessions' grants, and the ids of sessions whose refusal was audited (at
+  most 10,000) are not caches; they are small and not counted.
 - OpenSSL allocates by itself, for the time of a request.
 
 ## Testing
 
 `test/sql/attach/memory.test`: the `EXTENSION` row grows with the list, a variable, a material and a computed value,
 does not grow when they are read again, and is 0 after `DETACH`; a session's list goes with the session; with an audit
-sink the delivered events are given back.
+sink the delivered events are given back (that they are counted while they wait is not tested).
 
 The allocator has no test: on macOS both copies are the system's `malloc`, and the difference shows only on Linux.
 

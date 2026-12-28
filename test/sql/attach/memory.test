@@ -61,8 +61,21 @@ SELECT name FROM which_secret('s3://lake/sales/x.parquet', 's3');
 ----
 lake
 
+statement ok
+SET VARIABLE with_material = held();
+
 query I
-SELECT held() > getvariable('with_variable');
+SELECT getvariable('with_material') > getvariable('with_variable');
+----
+true
+
+query I
+SELECT name FROM which_secret('s3://lake/sales/x.parquet', 's3');
+----
+lake
+
+query I
+SELECT held() = getvariable('with_material');
 ----
 true
 
