@@ -1,6 +1,7 @@
 # Spec 066: tresor 0.3.2 - sessions on a node, on Entra too
 
-- **Status**: released (tag v0.3.2 on 41e3b12, 2026-12-22); publishing to community in progress
+- **Status**: released (tag v0.3.2 on 41e3b12, 2026-12-22); published in community (2026-12-23,
+  community-extensions #4060)
 - **Date**: 2026-12-22
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-22), who chose the number 0.3.2 and publishing to community.

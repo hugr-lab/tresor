@@ -23,8 +23,8 @@ No `LOAD` is needed: attaching a `tresor:` path loads the installed extension by
 ### From our repository
 
 Release candidates are available only from our repository. The community repository has the latest accepted release;
-ours may have a new release earlier. It serves Linux, macOS and Windows, not WebAssembly. Add the repository once per
-machine, then install from it:
+ours may have a new release earlier. Ours serves Linux, macOS and Windows, not WebAssembly. Add it once per machine,
+then install from it:
 
 ```sql
 SET allow_extension_repositories = 'allowed';     -- DuckDB asks for this to add a repository by its URL
