@@ -177,6 +177,9 @@ loads tresor with its signature checked. See [In a web application](./web.md#the
 - **The extension**: `INSTALL tresor FROM community` downloads it once into DuckDB's extension directory. An
   application can ship the extension file with itself and `LOAD '<path>'` instead. Only signed extensions load unless
   `allow_unsigned_extensions` is set, so ship the community build, not a development one.
+- **From our repository** (release candidates, early access): once it is
+  [added on the machine](./getting-started.md#from-our-repository), use `INSTALL tresor FROM hugr` and
+  `LOAD tresor FROM hugr` in place of the two statements in the examples above. A plain `LOAD tresor` does not find it.
 - **Renewals**: an expired or refused token makes queries on `corp` fail with *the page's token … has expired or was
   refused - the page hands over a new one*. Hand tresor the new token, not a new ATTACH.
 - **Errors carry no token**: tresor never writes a token to an error, a log or the audit.
