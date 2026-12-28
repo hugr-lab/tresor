@@ -7,6 +7,15 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- What tresor keeps in memory (lists of secrets, material, variables, computed values, audit events waiting for a sink)
+  is counted in DuckDB's buffer pool: `duckdb_memory()` shows it under `EXTENSION`, and it is part of `memory_limit`
+  (specs/067).
+- tresor allocates from the allocator of the DuckDB that loaded it. On Linux it used a second jemalloc of its own.
+
+### Fixed
+- An expired variable's value leaves memory when another variable is fetched, not only when it is read again.
+
 ## [0.3.2] - 2026-12-22
 
 For DuckDB v2.0.1. On a duckdb-acl node it needs duckdb-acl with the `acl_connection` contract 6 (duckdb-ext-common

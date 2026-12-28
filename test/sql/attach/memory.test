@@ -1,0 +1,178 @@
+# name: test/sql/attach/memory.test
+# description: what tresor keeps - lists, material, variables - is counted in duckdb's buffer pool until it goes (specs/067)
+# group: [attach]
+
+require-env TRESOR_TEST_PORT
+
+require httpfs
+
+require acl_stub
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/tresor/tresor.duckdb_extension';
+
+statement ok
+CREATE MACRO held() AS (SELECT memory_usage_bytes FROM duckdb_memory() WHERE tag = 'EXTENSION');
+
+query I
+SELECT held();
+----
+0
+
+statement ok
+CREATE SECRET etl_login (TYPE tresor, SCOPE 'tresor:127.0.0.1:{TRESOR_TEST_PORT}', FLOW 'client_credentials',
+    CLIENT_ID 'etl', CLIENT_SECRET 's3cr3t', ISSUER 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp');
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}' AS corp (INSECURE_HTTP true);
+
+# the list of secrets
+statement ok
+SET VARIABLE listed = held();
+
+query I
+SELECT getvariable('listed') > 0;
+----
+true
+
+# a variable's value: once, however often it is read
+statement ok
+SELECT corp.variable('lake_bucket');
+
+statement ok
+SET VARIABLE with_variable = held();
+
+query I
+SELECT getvariable('with_variable') > getvariable('listed');
+----
+true
+
+statement ok
+SELECT corp.variable('lake_bucket');
+
+query I
+SELECT held() = getvariable('with_variable');
+----
+true
+
+# a secret's material
+query I
+SELECT name FROM which_secret('s3://lake/sales/x.parquet', 's3');
+----
+lake
+
+statement ok
+SET VARIABLE with_material = held();
+
+query I
+SELECT getvariable('with_material') > getvariable('with_variable');
+----
+true
+
+query I
+SELECT name FROM which_secret('s3://lake/sales/x.parquet', 's3');
+----
+lake
+
+query I
+SELECT held() = getvariable('with_material');
+----
+true
+
+# nothing is kept after DETACH
+statement ok
+DETACH corp;
+
+query I
+SELECT held();
+----
+0
+
+# --- computed values the service lets the caller reuse ----------------------------------------------------------
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/mint' AS corp (INSECURE_HTTP true);
+
+statement ok
+SELECT corp.mint('bk_cached', 'private_key', 'memory-1'::BLOB);
+
+statement ok
+SET VARIABLE one = held();
+
+statement ok
+SELECT corp.mint('bk_cached', 'private_key', 'memory-1'::BLOB);
+
+query I
+SELECT held() = getvariable('one');
+----
+true
+
+statement ok
+SELECT corp.mint('bk_cached', 'private_key', 'memory-2'::BLOB);
+
+query I
+SELECT held() > getvariable('one');
+----
+true
+
+statement ok
+DETACH corp;
+
+query I
+SELECT held();
+----
+0
+
+# --- a session's own list goes with the session; the events the audit delivered are given back -------------------
+
+statement ok
+SELECT acl_stub_audit_listen();
+
+statement ok
+ATTACH 'tresor:127.0.0.1:{TRESOR_TEST_PORT}/acting' AS corp (INSECURE_HTTP true, ACT_FOR_SESSIONS true, SESSION_GRANT_WAIT 5);
+
+sleep 200 millisecond
+
+statement ok
+SET VARIABLE node = held();
+
+query I
+SELECT acl_stub_open('m1', 'node-token-alice', 'http://127.0.0.1:{TRESOR_TEST_PORT}/idp', 300);
+----
+1
+
+statement ok
+SET acl_stub_session = 'm1';
+
+query I
+SELECT count(*) > 0 FROM corp.secrets();
+----
+true
+
+statement ok
+SET acl_stub_session = '';
+
+query I
+SELECT held() > getvariable('node');
+----
+true
+
+statement ok
+SELECT acl_stub_close('m1', 'client');
+
+sleep 200 millisecond
+
+query I
+SELECT held() = getvariable('node');
+----
+true
+
+statement ok
+DETACH corp;
+
+sleep 200 millisecond
+
+query I
+SELECT held();
+----
+0

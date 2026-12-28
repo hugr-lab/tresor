@@ -29,6 +29,9 @@ the **material is fetched only when a secret matches**, and cached until it expi
 service marks *dynamic* are generated per request with an expiry — short-lived credentials — and S3
 secrets among them are refreshed through httpfs's own `REFRESH auto` when they run out.
 
+What tresor keeps this way is counted in DuckDB's memory: `duckdb_memory()` shows it, with other extensions', under
+`EXTENSION`, and it is part of `memory_limit`. It is never written to DuckDB's temporary files.
+
 A secret is served as its extension made it: a type the extension registered with a class of its own
 (BigQuery's) reaches it in that class, as one read from a persistent secret file would. Such
 extensions usually renew their tokens themselves. For BigQuery, prefer a workload identity

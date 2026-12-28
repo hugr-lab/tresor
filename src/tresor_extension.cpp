@@ -7,6 +7,7 @@
 #include "tresor_events.hpp"
 #include "tresor_http.hpp"
 #include "tresor_login.hpp"
+#include "tresor_memory.hpp"
 #include "tresor_remember.hpp"
 
 #include "duckdb/common/exception.hpp"
@@ -95,6 +96,7 @@ unique_ptr<TransactionManager> TresorCreateTransactionManager(optional_ptr<Stora
 }
 
 void LoadInternal(ExtensionLoader &loader) {
+	tresor::UseHostAllocator(loader.GetDatabaseInstance()); // first: before anything here allocates
 	auto &config = DBConfig::GetConfig(loader.GetDatabaseInstance());
 	auto storage = make_shared_ptr<StorageExtension>();
 	storage->attach = TresorAttach;

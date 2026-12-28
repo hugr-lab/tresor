@@ -38,6 +38,7 @@ set(TRESOR_SOURCES
     ${TRESOR_ROOT}/src/tresor_catalog.cpp
     ${TRESOR_ROOT}/src/tresor_login.cpp
     ${TRESOR_ROOT}/src/tresor_manage.cpp
+    ${TRESOR_ROOT}/src/tresor_memory.cpp
     ${TRESOR_ROOT}/src/tresor_secret.cpp
     ${TRESOR_ROOT}/src/tresor_secrets.cpp
     ${TRESOR_ROOT}/src/tresor_storage.cpp

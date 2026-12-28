@@ -449,6 +449,7 @@ bool TresorSecretStorage::ComputeFor(ClientContext &context, const ComputeReques
 			entry.order = ++view->mint_order;
 			entry.value = make_uniq<ComputedValue>();
 			entry.value->Set(out.Data(), out.Size());
+			entry.held = PoolBytes(pool, sizeof(MintCached) + sizeof(ComputedValue) + BytesOf(key));
 			view->mints[key] = std::move(entry);
 		}
 	}
