@@ -55,11 +55,11 @@ SELECT held() = getvariable('with_variable');
 ----
 true
 
-# a secret's material
+# a secret's material (not 'lake': secrets.test counts its fetches, and may run after this)
 query I
-SELECT name FROM which_secret('s3://lake/sales/x.parquet', 's3');
+SELECT name FROM which_secret('s3://lake/team-a/x.parquet', 's3');
 ----
-lake
+lake_team_a
 
 statement ok
 SET VARIABLE with_material = held();
@@ -70,9 +70,9 @@ SELECT getvariable('with_material') > getvariable('with_variable');
 true
 
 query I
-SELECT name FROM which_secret('s3://lake/sales/x.parquet', 's3');
+SELECT name FROM which_secret('s3://lake/team-a/x.parquet', 's3');
 ----
-lake
+lake_team_a
 
 query I
 SELECT held() = getvariable('with_material');
