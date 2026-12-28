@@ -60,6 +60,7 @@ test/keycloak/browser.py    # fills Keycloak's login form: the person's browser 
 test/keycloak/device.py     # approves a device login at Keycloak (the link with the code, the login form)
 scripts/ci/                 # smoke_load.sh, test_attach.sh, test_wasm.sh, wasm_imports.py, assert_ran.sh,
                             #   check_docs_links.py, check_extension_pins.sh, check_forward_decls.py
+docs/extension-page/        # tresor's page on hugr-lab.com/extensions, shown from the latest release's tag
 specs/                      # one lightweight spec per feature (see specs/README.md)
 design/                     # LOCAL, gitignored research
 ```
@@ -158,6 +159,13 @@ rewriting. Changes spanning duckdb-ext-common / duckdb-acl / acl-otel are specce
 Do not commit `design/`; do not push without being asked. Contributions: the DCO check
 (`.github/workflows/dco.yml`, `CONTRIBUTING.md`) fails an outside PR whose commits lack `Signed-off-by`; the
 maintainer's and bots' PRs are exempt.
+
+## Documentation for users
+
+Which text to update and when (docs site, changelog, the page on hugr-lab.com/extensions) is in the skill
+`extension-docs:extension-docs`. Use it before a pull request that changes what users see and before a release. If you do
+not have it, ask the user to install it:
+`claude plugin marketplace add hugr-lab/extensions && claude plugin install extension-docs@hugr-lab`
 
 ## Reference repos (local)
 
