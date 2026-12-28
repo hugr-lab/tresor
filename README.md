@@ -133,7 +133,7 @@ DuckDB's community extensions serve tresor for DuckDB 2.0 on:
 
 Release candidates are available only from our repository, for the same platforms except WebAssembly. The community
 repository has the latest accepted release. An installation from our repository needs `LOAD tresor FROM hugr` in every
-new DuckDB process: see [From our repository](https://hugr-lab.com/docs/tresor/next/getting-started/#from-our-repository).
+new DuckDB process: see [From our repository](https://hugr-lab.com/docs/tresor/getting-started/#from-our-repository).
 
 ## Building from source
 
