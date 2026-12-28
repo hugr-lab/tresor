@@ -380,8 +380,8 @@ lake:
   comes from the environment, never the file: `client_secret: "{{ env_var('ETL_CLIENT_SECRET') }}"`.
 - tresor is a DuckDB community extension. Your organisation's own extension repository works the same way:
   `repo` is pasted as is, so a URL needs its own quotes - `repo: "'https://extensions.corp.example'"`.
-- [Our repository](./getting-started.md#from-our-repository) goes into the profile by name; dbt-duckdb 1.12.0 adds it
-  and runs `LOAD tresor FROM hugr`:
+- [Our repository](./getting-started.md#from-our-repository) goes into the profile by name; dbt-duckdb 1.12.0 or
+  later adds it and runs `LOAD tresor FROM hugr`:
 
   ```yaml
   extension_repositories:
