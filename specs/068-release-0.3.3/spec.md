@@ -1,6 +1,6 @@
 # Spec 068: tresor 0.3.3 - memory
 
-- **Status**: accepted
+- **Status**: released (tag v0.3.3 on 84fbd2a, 2026-12-28); publishing to community in progress
 - **Date**: 2026-12-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-28), who chose the number 0.3.3.
@@ -17,8 +17,9 @@ The pins, the contracts and the protocol are those of 0.3.2.
 ## The gate
 
 - CI (macOS and the real duckdb-acl included) and the Distribution build green on the tagged commit.
-- hugr-node, which builds tresor and duckdb-acl into one extension, is checked by the duckdb-acl session apart from this
-  release: the owner did not make the release wait for it.
+- hugr-node, which builds tresor and duckdb-acl into one extension, checked live by the duckdb-acl session on 2026-12-28
+  (linux_arm64, tresor 64342bb, Keycloak and tresor-server): it loads and closes, sessions read with their users'
+  secrets, and the bytes counted go back when the sessions close and after `DETACH`.
 
 ## Steps
 
