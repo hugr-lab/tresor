@@ -20,6 +20,44 @@ build>/repository'`; it is unsigned: start DuckDB with `-unsigned`, or with `all
 
 No `LOAD` is needed: attaching a `tresor:` path loads the installed extension by itself.
 
+### From our repository
+
+Release candidates are available only from our repository. The community repository has the latest accepted release;
+ours may have a new release earlier. It serves Linux, macOS and Windows, not WebAssembly. Add the repository once per
+machine, then install from it:
+
+```sql
+SET allow_extension_repositories = 'allowed';     -- DuckDB asks for this to add a repository by its URL
+CREATE EXTENSION REPOSITORY hugr WITH PREFIX 'https://extensions.hugr-lab.com/stable';
+INSTALL tresor FROM hugr;
+```
+
+DuckDB loads an extension of such a repository only when the repository is named, so every new DuckDB process (a CLI
+session, a notebook, an application) runs this before its `ATTACH`:
+
+```sql
+LOAD tresor FROM hugr;
+```
+
+Without it, neither `ATTACH 'tresor:…'` nor a plain `LOAD tresor` finds this installation: they fail or, if tresor
+from the community repository is installed too, load that one. A loaded extension stays until the process ends, so run
+`LOAD tresor FROM hugr` first. To see which one is loaded:
+
+```sql
+SELECT extension_version, installed_from FROM duckdb_extensions() WHERE extension_name = 'tresor' AND loaded;
+```
+
+A release candidate installs only by its version: its tag in the
+[releases](https://github.com/hugr-lab/tresor/releases), with the `v`. `FORCE` replaces the version installed from this
+repository; without it, `INSTALL` keeps the installed one:
+
+```sql
+FORCE INSTALL tresor FROM hugr VERSION '<tag>';
+FORCE INSTALL tresor FROM hugr;                    -- back to the latest release
+```
+
+Then start a new DuckDB process. `UPDATE EXTENSIONS` also puts the latest release in place of a candidate.
+
 ## As a person: attach with a connection string
 
 ```sql
