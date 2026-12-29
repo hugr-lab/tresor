@@ -38,6 +38,7 @@
 //   SELECT acl_stub_audit_listen();                            -- a sink on tresor's audit contract (specs/011)
 //   SELECT acl_stub_audit_last('lookup');                      -- the last such event, as acl-otel sees it
 //   SELECT acl_stub_audit_last('lookup', true);                -- ...and its actor, actor_session (TRSA 2)
+//   SELECT acl_stub_audit_last('lookup', true, 'r1');          -- ...of that acl session only
 //
 // A session and a trace are published at each statement's QueryBegin and withdrawn at its QueryEnd, as acl does.
 
@@ -79,12 +80,13 @@ public:
 		events.push_back(event);
 		arrived.notify_all();
 	}
-	//! The last event of `kind`, waiting up to three seconds for one after the `after`-th.
-	bool Last(const string &kind, tresor::TresorAuditEvent &out) {
+	//! The last event of `kind` not answered yet, waiting up to three seconds for one. Events arrive on a thread of
+	//! their own: where an earlier one may be unanswered too, `session` names whose is meant.
+	bool Last(const string &kind, optional_ptr<const string> session, tresor::TresorAuditEvent &out) {
 		std::unique_lock<std::mutex> guard(lock);
 		auto found = [&]() {
 			for (auto it = events.rbegin(); it != events.rend(); ++it) {
-				if (it->kind == kind && it->seq > seen[kind]) {
+				if (it->kind == kind && it->seq > seen[kind] && (!session || it->acl_session == *session)) {
 					out = *it;
 					return true;
 				}
@@ -314,14 +316,20 @@ void ListenFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	}
 }
 
-//! acl_stub_audit_last(kind[, with_actor]): the newest event of `kind` not answered yet, as one line of its fields
-//! (with_actor: then its actor and actor_session); NULL when none arrives within three seconds.
+//! acl_stub_audit_last(kind[, with_actor[, session]]): the newest event of `kind` (and of that acl session) not
+//! answered yet, as one line of its fields (with_actor: then its actor and actor_session); NULL when none arrives
+//! within three seconds.
 void LastFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto with_actor = args.ColumnCount() > 1;
 	for (idx_t row = 0; row < args.size(); row++) {
 		tresor::TresorAuditEvent event;
 		auto recorder = RecorderOf(state)->sink;
-		if (!recorder || !recorder->Last(args.data[0].GetValue(row).ToString(), event)) {
+		string session;
+		if (args.ColumnCount() > 2) {
+			session = args.data[2].GetValue(row).ToString();
+		}
+		optional_ptr<const string> of_session = args.ColumnCount() > 2 ? &session : nullptr;
+		if (!recorder || !recorder->Last(args.data[0].GetValue(row).ToString(), of_session, event)) {
 			result.SetValue(row, Value(LogicalType::VARCHAR));
 			continue;
 		}
@@ -375,11 +383,8 @@ void AclStubExtension::Load(ExtensionLoader &loader) {
 	listen.SetStability(FunctionStability::VOLATILE);
 	loader.RegisterFunction(listen);
 	ScalarFunctionSet last_set(Identifier("acl_stub_audit_last"));
-	for (auto with_actor : {false, true}) {
-		vector<LogicalType> arguments {text};
-		if (with_actor) {
-			arguments.push_back(LogicalType::BOOLEAN);
-		}
+	for (auto &arguments :
+	     vector<vector<LogicalType>> {{text}, {text, LogicalType::BOOLEAN}, {text, LogicalType::BOOLEAN, text}}) {
 		ScalarFunction last(arguments, text, LastFun);
 		last.SetStability(FunctionStability::VOLATILE);
 		last_set.AddFunction(last);

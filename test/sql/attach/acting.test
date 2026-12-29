@@ -106,7 +106,7 @@ SELECT count(DISTINCT tresor_secret_param('node_lake', 'key_id')) FROM range(500
 1
 
 query I
-SELECT acl_stub_audit_last('lookup', true);
+SELECT acl_stub_audit_last('lookup', true, 'r1');
 ----
 ok||corp|r1|alice|||node_lake||timed|subject:https://idp.example|svc-pool|pool-1
 
@@ -179,7 +179,7 @@ SELECT tresor_secret_param('node_lake', 'key_id');
 VARCHAR NODE
 
 query I
-SELECT acl_stub_audit_last('lookup', true);
+SELECT acl_stub_audit_last('lookup', true, 's1');
 ----
 ok||corp|s1|alice|||node_lake||timed||
 
@@ -238,7 +238,7 @@ SELECT tresor_secret_param('traced', 'as_seen');
 VARCHAR client:etl
 
 query I
-SELECT acl_stub_audit_last('lookup', true);
+SELECT acl_stub_audit_last('lookup', true, 'r1');
 ----
 ok||corp|r1|alice|||traced||timed|subject:https://idp.example|svc-pool|pool-1
 
