@@ -1,6 +1,7 @@
 # Spec 068: tresor 0.3.3 - memory
 
-- **Status**: released (tag v0.3.3 on 84fbd2a, 2026-12-28); publishing to community in progress
+- **Status**: released (tag v0.3.3 on 84fbd2a, 2026-12-28); published in community (2026-12-30,
+  duckdb/community-extensions#4139)
 - **Date**: 2026-12-28
 - **Author**: hugr lab
 - **Asked by**: the owner (2026-12-28), who chose the number 0.3.3.
