@@ -74,7 +74,7 @@ requests unless `allowed_directories` / `allowed_paths` name their URL ([Securit
 | `tresor_logoff([catalog] [, service := …, issuer := …, client_id := …, detach := …])` | `service`, `issuer`, `client_id`, `removed`, `revoked`, `detached` | Forget a login: every login attached here, the one of a catalog, or one named by service, issuer and client id (all three). Also forgets an application's tokens (`tresor_web_token`). `detach := false` keeps the catalogs, waiting for the next login. |
 | `tresor_web_login(service, refresh_token [, issuer := …, insecure_http := …])` | `service`, `issuer`, `client_id` | A login made elsewhere (a web page), handed over by its refresh token, in memory only ([In a web application](./web.md)). |
 | `tresor_web_token(service, access_token [, issuer := …, insecure_http := …])` | `service`, `issuer`, `expires_at` | The application's own access token for the service, and each renewed one ([In your application](./embedding.md)). |
-| `tresor_secret_param(secret, key)` | `VARCHAR` | One parameter of a secret as DuckDB holds it, with its type (`INTEGER 1433`). A redacted key shows `<TYPE> <redacted>`. Needs `allow_unredacted_secrets`. A diagnostic. |
+| `tresor_secret_param(secret, key)` | `VARCHAR` | One parameter of a secret as DuckDB holds it, with its type (`INTEGER 1433`). A key the service lists in `redact_keys` shows `<TYPE> <redacted>`. Needs `allow_unredacted_secrets`. A diagnostic. |
 
 `service` is `'tresor:<host>'`, as in `ATTACH`. Pass tokens as prepared-statement parameters, never in the
 statement's text.

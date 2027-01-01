@@ -54,11 +54,13 @@ CREATE SECRET conformance_login (TYPE tresor, SCOPE 'tresor:{TRESOR_CONFORMANCE_
 statement ok
 ATTACH 'tresor:{TRESOR_CONFORMANCE_HOST}' AS svc (INSECURE_HTTP {TRESOR_CONFORMANCE_INSECURE});
 
-# the computed private_key holds the service's reference to its operation (specs/050), never a key - shown redacted
+# the computed private_key holds the service's reference to its operation (specs/050), never a key - or is
+# redacted, where the service lists it in redact_keys
 query I
-SELECT tresor_secret_param('{TRESOR_CONFORMANCE_MINT_SECRET}', 'private_key');
+SELECT regexp_matches(tresor_secret_param('{TRESOR_CONFORMANCE_MINT_SECRET}', 'private_key'),
+                      '^VARCHAR (<redacted>|mint[+][a-z0-9_-]+://.*)$');
 ----
-VARCHAR <redacted>
+true
 
 # the key secret is of the service's own type: never listed, never material
 query I

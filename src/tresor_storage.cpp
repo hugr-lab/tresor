@@ -206,14 +206,6 @@ string OperationOf(const string &value) {
 	return operation;
 }
 
-//! Keys redacted whatever the service says: a conservative net under a service that forgets to.
-const vector<string> &AlwaysRedacted() {
-	static const vector<string> keys {"secret",      "password",         "token",        "session_token",
-	                                  "private_key", "client_secret",    "bearer_token", "access_token",
-	                                  "account_key", "connection_string"};
-	return keys;
-}
-
 //! httpfs's refresh recipe: never taken from a service secret (it would refresh through the reader's own
 //! provider and environment, and write back), never written to one (specs/006)
 bool IsRefreshKey(const string &key) {
@@ -1150,11 +1142,6 @@ unique_ptr<const BaseSecret> TresorSecretStorage::MaterialOf(const Caller &calle
 	}
 	for (auto &redact : StrList(yyjson_obj_get(root, "redact_keys"))) {
 		secret->redact_keys.insert(Identifier(StringUtil::Lower(redact))); // a computed one too: shown, never used
-	}
-	for (auto &redact : AlwaysRedacted()) {
-		if (secret->secret_map.find(Identifier(redact)) != secret->secret_map.end()) {
-			secret->redact_keys.insert(Identifier(redact));
-		}
 	}
 	auto bytes = WeightOf(*secret); // before its type's own class takes it, which says nothing of its size
 	auto deserialize = DeserializerOf(db, secret->GetType());
