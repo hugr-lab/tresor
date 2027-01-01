@@ -24,12 +24,12 @@ SELECT corp.mint('ctl', 'private_key', 'reset:'::BLOB);
 
 # --- the secret as DuckDB holds it ------------------------------------------------------------------------------
 
-# the computed param holds the service's reference to its operation (specs/050) - a private_key, which tresor always
-# redacts when shown (compute_consumer reads the reference itself); the rest of the material as before
+# the computed param holds the service's reference to its operation (specs/050), shown as it is: the service does
+# not list it in redact_keys, and no name is redacted for its own sake; the rest of the material as before
 query II
 SELECT tresor_secret_param('bk', 'private_key'), tresor_secret_param('bk', 'certificates');
 ----
-VARCHAR <redacted>	VARCHAR[] [MIIC-ONE, MIIC-TWO]
+VARCHAR mint+unwrap://key/fake	VARCHAR[] [MIIC-ONE, MIIC-TWO]
 
 # the key itself in the param (mode B): a value, nothing to mint
 statement error

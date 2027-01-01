@@ -23,7 +23,7 @@ a deserializer `KeyValueSecret::Deserialize<BigquerySecret>`.
   reads a secret its type serialized itself (`CUSTOM`): the header (fields 100-103), then the type's own function.
   Any extension built that way gets its class; for a plain key-value type (httpfs's) it is the same secret.
 - The result is what is served and cached; a cached copy is the class's own `Clone()`. The class's redact keys and
-  the service's (`redact_keys`, the always-redacted ones) both hold: the deserializer reads the latter from the
+  the service's (`redact_keys`) both hold: the deserializer reads the latter from the
   serialization and adds them to its own.
 - Served as built: a type not registered (its extension not loaded) - and once it is, a cache hit is read back
   then, so the class does not wait for the material to expire; a type whose deserializer cannot read a key-value

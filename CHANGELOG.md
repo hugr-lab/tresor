@@ -7,6 +7,11 @@ All notable changes to tresor are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `tresor_secret_param` redacts the parameters that the secret's `redact_keys` name, and no others: the fixed list of
+  names tresor added is gone. `duckdb_secrets()` shows no parameters of tresor's secrets, as before.
+
 ## [0.3.3] - 2026-12-28
 
 For DuckDB v2.0.1. On a duckdb-acl node it needs what 0.3.2 does: the `acl_connection` contract 6.

@@ -81,10 +81,9 @@ the service. That is the whole point of attaching it.
 - Material becomes a `KeyValueSecret`:
   - `scope`, `type`, `provider` and `name` come from the descriptor;
   - each param becomes a DuckDB `Value` (below);
-  - `redact_keys` come from the service. A fixed conservative set (`secret`, `password`, `token`,
-    `session_token`, `private_key`, `client_secret`, `bearer_token`, `access_token`,
-    `account_key`, `connection_string`) is always added, when present, as a net under a service that
-    forgets them.
+  - `redact_keys` come from the service, which has them from the extension that made the secret (`CREATE PERSISTENT
+    SECRET`). tresor adds none by name (the fixed set it had was removed on 2027-01-01: incomplete, and seen only in
+    `tresor_secret_param`, as a listing shows no params).
 - Typed values (protocol, *Material*):
   - A bare string is `VARCHAR`. Any other bare value is an error, not a silent NULL.
   - `{type, value}` parses `type` with DuckDB's type parser; without a connection (a background
